@@ -24,9 +24,6 @@
     var HINT_KEY = 'riger-library-signed-in';
     var gisReady = null;
     var onCredential = function () {};
-    // One Tap ("Continue as ...") breaks the page on Android Chrome, so phones and tablets
-    // sign in with the button only.
-    var touchDevice = window.matchMedia('(pointer: coarse)').matches;
 
     function hint(value) {
       try {
@@ -55,8 +52,7 @@
           s.onload = function () {
             google.accounts.id.initialize({
               client_id: cfg.GOOGLE_CLIENT_ID,
-              auto_select: !touchDevice,
-              use_fedcm_for_button: true,
+              auto_select: true,
               callback: function (resp) {
                 token = resp.credential;
                 hint(true);
@@ -119,7 +115,7 @@
         if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
       },
       trySilent: async function (onSignedIn) {
-        if (touchDevice || !hint()) return;
+        if (!hint()) return;
         try {
           await loadGis();
         } catch (e) {
@@ -134,7 +130,7 @@
         el.replaceChildren();
         google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', locale: 'he' });
         // Silent renewal where the browser allows it; the button stays as the fallback.
-        if (!touchDevice) google.accounts.id.prompt();
+        google.accounts.id.prompt();
       },
     };
   }
