@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <script>
+(function () {
+  var KEY = 'riger-debug-log', t0 = Date.now();
+  var lines = [];
+  try { lines = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) {}
+  function clean(s) {
+    return String(s).replace(/[\w.+-]+@[\w.-]+/g, '<email>').replace(/[A-Za-z0-9_\-.]{60,}/g, '<long>').slice(0, 400);
+  }
+  function log() {
+    lines.push(((Date.now() - t0) / 1000).toFixed(1) + '  ' + clean(Array.prototype.join.call(arguments, ' ')));
+    lines = lines.slice(-250);
+    try { localStorage.setItem(KEY, JSON.stringify(lines)); } catch (e) {}
+  }
+  function describe(el) {
+    if (!el) return 'nothing';
+    var r = el.getBoundingClientRect();
+    return el.tagName + (el.id ? '#' + el.id : '') + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' at ' + Math.round(r.left) + ',' + Math.round(r.top);
+  }
+  var last = '';
+  function snapshot() {
+    if (!document.body) return;
+    var frames = Array.prototype.map.call(document.querySelectorAll('iframe'), function (f) {
+      var host = ''; try { host = new URL(f.src).host + new URL(f.src).pathname; } catch (e) {}
+      return describe(f) + ' ' + host;
+    });
+    var s = 'center=' + describe(document.elementFromPoint(innerWidth / 2, innerHeight / 2)) +
+      ' | header=' + describe(document.querySelector('header')) +
+      ' | open=' + Array.prototype.map.call(document.querySelectorAll('dialog[open]'), function (d) { return d.id; }).join(',') +
+      ' | body=' + document.body.children.length + ' children, class [' + document.body.classList + ']' +
+      ' | view=' + innerWidth + 'x' + innerHeight + ' scroll=' + Math.round(scrollY) +
+      ' | iframes=' + (frames.join(' ; ') || 'none');
+    if (s !== last) { last = s; log('STATE', s); }
+  }
+  log('======== page opened', new Date().toISOString(), navigator.userAgent, 'history=' + history.length, 'opener=' + !!window.opener);
+  addEventListener('error', function (e) { log('ERROR', e.message || ('failed to load ' + (e.target && e.target.tagName)), e.lineno || ''); }, true);
+  addEventListener('unhandledrejection', function (e) { log('REJECTED', e.reason && (e.reason.code || e.reason.message || e.reason)); });
+  ['pagehide', 'pageshow', 'beforeunload', 'focus', 'blur'].forEach(function (n) { addEventListener(n, function () { log(n); }); });
+  document.addEventListener('visibilitychange', function () { log('visibility', document.visibilityState); });
+  document.addEventListener('click', function (e) { log('tap on', describe(e.target)); }, true);
+  ['warn', 'error'].forEach(function (k) {
+    var orig = console[k].bind(console);
+    console[k] = function () { log('console.' + k, Array.prototype.join.call(arguments, ' ')); orig.apply(null, arguments); };
+  });
+  var open = window.open;
+  window.open = function (url) {
+    var w = open.apply(window, arguments);
+    var where = ''; try { where = new URL(url).host + new URL(url).pathname; } catch (e) {}
+    log('window.open', where, w ? 'opened' : 'blocked');
+    return w;
+  };
+  addEventListener('message', function (e) { log('message from', e.origin); });
+  setInterval(snapshot, 500);
+
+  addEventListener('DOMContentLoaded', function () {
+    var bar = document.createElement('div');
+    bar.style.cssText = 'position:fixed;bottom:8px;right:8px;z-index:2147483647;display:flex;gap:6px;direction:rtl';
+    function button(label, fn) {
+      var b = document.createElement('button');
+      b.textContent = label;
+      b.style.cssText = 'background:#dc2626;color:#fff;font:bold 14px sans-serif;padding:10px 12px;border-radius:12px';
+      b.onclick = function () { fn(b); };
+      bar.appendChild(b);
+    }
+    button('העתק דוח', function (b) {
+      var text = lines.join('\n');
+      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () {
+        b.textContent = 'הועתק ✓';
+      }, function () { window.prompt('העתיקו את הטקסט:', text); });
+    });
+    button('נקה', function (b) { lines = []; last = ''; localStorage.removeItem(KEY); b.textContent = 'נוקה ✓'; });
+    document.body.appendChild(bar);
+  });
+})();
+
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ספריית ריגר טבק | הספרייה הביתית</title>
+  <!-- Tailwind Play CDN 3.4.17, self-hosted: cdn.tailwindcss.com sends no CORS header, so SRI is not possible there. -->
+  <script src="tailwind-3.4.17.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Heebo', 'sans-serif'] },
+          colors: {
+            parchment: { 50: '#FDFBF7', 100: '#F7F2E8', 200: '#EDE3D2', 300: '#DECDB3' },
+            library: { 900: '#1E293B', 800: '#2A394A', 700: '#3B4F66', accent: '#8B3A3A', accentHover: '#702C2C', gold: '#B47B38' },
+          },
+        },
+      },
+    };
+  </script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="min-h-screen flex flex-col font-sans antialiased selection:bg-amber-200 selection:text-slate-900">
+
+  <header class="bg-library-900 text-parchment-50 shadow-md sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl bg-library-accent flex items-center justify-center shadow-inner shrink-0">
+          <svg class="w-6 h-6 text-amber-100" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-lg sm:text-2xl font-extrabold tracking-tight leading-tight">ספריית ריגר טבק</h1>
+          <div id="userLine" class="hidden text-xs text-parchment-200 flex items-center gap-2">
+            <span id="userName" class="truncate"></span>
+            <button id="signOutBtn" class="underline shrink-0">יציאה</button>
+          </div>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="refreshBtn" title="רענון" aria-label="רענון" class="p-2.5 rounded-xl bg-library-800 hover:bg-library-700 border border-slate-600/50 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
+        </button>
+        <button id="exportBtn" title="ייצוא CSV" aria-label="ייצוא CSV" class="p-2.5 rounded-xl bg-library-800 hover:bg-library-700 border border-slate-600/50 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+        </button>
+        <button id="signInBtn" class="px-3 py-2 rounded-xl bg-library-800 hover:bg-library-700 text-parchment-100 text-sm font-medium border border-slate-600/50 transition">כניסת עורכים</button>
+        <button id="addBtn" class="editor-only px-3 py-2 rounded-xl bg-library-accent hover:bg-library-accentHover text-white text-sm font-bold shadow-sm transition">+ ספר חדש</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="mockBar" class="hidden bg-amber-200 text-amber-950 text-xs font-bold text-center py-1.5">
+    מצב פיתוח: נתונים מקומיים בלבד, שום דבר לא נשמר בגיליון
+  </div>
+
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-5 space-y-5">
+    <div id="viewOnlyNotice" class="hidden bg-sky-50 border border-sky-200 text-sky-900 text-sm rounded-2xl p-3.5"></div>
+
+    <nav class="editor-only flex gap-2">
+      <button id="binBtn" class="px-3 py-2 rounded-xl bg-white border border-parchment-300 text-sm font-bold">🗑️ סל מחזור</button>
+      <button id="logBtn" class="px-3 py-2 rounded-xl bg-white border border-parchment-300 text-sm font-bold">🕘 יומן שינויים</button>
+      <button id="listsBtn" class="px-3 py-2 rounded-xl bg-white border border-parchment-300 text-sm font-bold">⚙️ מיקומים וז׳אנרים</button>
+    </nav>
+
+    <section class="bg-parchment-100 border border-parchment-300 rounded-2xl p-4 sm:p-6 shadow-sm">
+      <label for="searchInput" class="text-sm sm:text-base font-bold text-library-900 block mb-2.5">🔍 בדיקה מהירה בחנות ספרים</label>
+      <form id="searchForm" class="flex items-stretch gap-2.5">
+        <div class="relative flex-1 min-w-0">
+          <input id="searchInput" type="search" enterkeyhint="search" autocomplete="off" placeholder="שם ספר, סופר או סדרה..."
+            class="w-full text-base sm:text-lg bg-white border-2 border-parchment-300 focus:border-library-900 rounded-2xl py-3.5 pr-4 pl-11 shadow-inner outline-none transition placeholder:text-slate-400" />
+          <button type="button" id="clearSearchBtn" aria-label="נקה חיפוש" class="hidden absolute left-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-xl bg-slate-200 text-slate-700 font-bold">✕</button>
+        </div>
+        <button type="button" id="searchScanBtn" class="px-4 rounded-2xl bg-library-900 hover:bg-library-800 text-white font-bold shadow-sm transition shrink-0" aria-label="סריקת ברקוד">
+          <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 8v8M10 8v8M14 8v8M17 8v8"/></svg>
+        </button>
+      </form>
+      <div id="banner" class="hidden"></div>
+    </section>
+
+    <section id="stats" aria-label="ספרים לפי מיקום" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5"></section>
+
+    <section class="bg-white border border-parchment-300 rounded-2xl p-4 shadow-sm space-y-3.5">
+      <div>
+        <div class="text-xs font-bold text-slate-500 mb-2">סינון לפי מיקום בבית:</div>
+        <div id="locationChips" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+      </div>
+      <div>
+        <div class="text-xs font-bold text-slate-500 mb-2">סינון לפי ז׳אנר / סוג ספר:</div>
+        <div id="genreChips" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+      </div>
+      <div class="pt-2 border-t border-parchment-200 flex flex-wrap items-center justify-between gap-3">
+        <div class="text-sm text-slate-600">
+          מציג <span id="visibleCount" class="font-bold text-library-900">0</span> ספרים
+          <button id="resetBtn" class="hidden mr-2 text-xs font-bold text-library-accent underline">אפס סינונים</button>
+        </div>
+        <label class="flex items-center gap-2 text-xs font-bold text-slate-500">מיון לפי:
+          <select id="sortSelect" class="text-sm bg-parchment-50 border border-parchment-300 rounded-xl px-3 py-1.5 font-medium text-slate-800 outline-none focus:border-library-900">
+            <option value="title">שם הספר (א-ת)</option>
+            <option value="author">שם הסופר (א-ת)</option>
+            <option value="location">מיקום בבית</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <div id="loading" class="text-center py-10 space-y-3">
+      <div class="spinner mx-auto"></div>
+      <div class="text-sm text-slate-500">טוען את הספרייה...</div>
+    </div>
+    <div id="loadError" class="hidden bg-red-50 border border-red-200 rounded-2xl p-6 text-center space-y-3">
+      <div id="loadErrorText" class="text-red-900 font-bold"></div>
+      <button id="retryBtn" class="px-4 py-2 rounded-xl bg-library-900 text-white font-bold text-sm">נסו שוב</button>
+    </div>
+
+    <section id="grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5"></section>
+    <div id="sentinel" class="h-10"></div>
+  </main>
+
+  <!-- Add / edit -->
+  <dialog id="bookDialog" class="sheet">
+    <form id="bookForm" class="space-y-4" novalidate>
+      <div class="flex items-center justify-between border-b border-parchment-200 pb-3">
+        <h2 id="bookDialogTitle" class="text-xl font-extrabold text-library-900"></h2>
+        <button type="button" data-close class="p-2 rounded-xl hover:bg-parchment-200 text-slate-600" aria-label="סגירה">✕</button>
+      </div>
+      <label class="block"><span class="lbl">שם הספר *</span><input name="title" class="field" maxlength="300" /></label>
+      <label class="block"><span class="lbl">שם הסופר/ת *</span><input name="author" class="field" maxlength="300" /></label>
+      <label class="block"><span class="lbl">מיקום בבית *</span><select name="location" class="field"></select></label>
+      <label class="block hidden" id="newLocationWrap"><span class="lbl">שם המיקום החדש</span><input name="newLocationName" class="field" maxlength="100" /></label>
+      <label class="block"><span class="lbl">סוג ספר / ז׳אנר</span><select name="genre" class="field"></select></label>
+      <label class="block hidden" id="newGenreWrap"><span class="lbl">שם הז׳אנר החדש</span><input name="newGenreName" class="field" maxlength="100" /></label>
+      <div class="flex gap-2.5">
+        <label class="block flex-[2] min-w-0"><span class="lbl">סדרה</span><input name="series" class="field" maxlength="300" /></label>
+        <label class="block flex-1 min-w-0"><span class="lbl">כרך</span><input name="volume" class="field" maxlength="50" /></label>
+      </div>
+      <div>
+        <label for="isbnInput" class="lbl">ברקוד / ISBN</label>
+        <div class="flex gap-2">
+          <input id="isbnInput" name="isbn" class="field min-w-0" dir="ltr" maxlength="40" />
+          <button type="button" id="formScanBtn" class="px-3 rounded-xl bg-library-900 text-white text-sm font-bold shrink-0">סריקה</button>
+        </div>
+        <p id="lookupStatus" class="text-xs text-slate-500 mt-1"></p>
+      </div>
+      <p id="bookFormError" class="hidden text-sm font-bold text-red-700 whitespace-pre-line"></p>
+      <div class="pt-1 flex items-center gap-2.5">
+        <button type="submit" class="btn-primary flex-1">שמור ספר</button>
+        <button type="button" data-close class="btn-secondary">ביטול</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Lend -->
+  <dialog id="lendDialog" class="sheet">
+    <form id="lendForm" class="space-y-4" novalidate>
+      <h2 class="text-xl font-extrabold text-library-900">השאלת ספר</h2>
+      <p id="lendBookName" class="text-sm text-slate-600"></p>
+      <label class="block"><span class="lbl">למי? *</span><input name="lentTo" class="field" maxlength="100" /></label>
+      <label class="block"><span class="lbl">מתאריך</span><input name="lentDate" type="date" class="field" /></label>
+      <p id="lendFormError" class="hidden text-sm font-bold text-red-700"></p>
+      <div class="flex items-center gap-2.5">
+        <button type="submit" class="btn-primary flex-1">השאל</button>
+        <button type="button" data-close class="btn-secondary">ביטול</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Confirm -->
+  <dialog id="confirmDialog" class="sheet">
+    <div class="space-y-4 text-center">
+      <h3 id="confirmTitle" class="text-lg font-extrabold text-library-900"></h3>
+      <p id="confirmText" class="text-sm text-slate-600 whitespace-pre-line"></p>
+      <div class="flex items-center gap-2.5 pt-1">
+        <button id="confirmOk" class="btn-primary flex-1"></button>
+        <button id="confirmCancel" class="btn-secondary flex-1">ביטול</button>
+      </div>
+      <button id="confirmAlt" class="btn-secondary w-full hidden"></button>
+    </div>
+  </dialog>
+
+  <!-- Recycle bin, change log, manage lists -->
+  <dialog id="panelDialog" class="sheet wide">
+    <div class="flex items-center justify-between border-b border-parchment-200 pb-3 mb-3">
+      <h2 id="panelTitle" class="text-xl font-extrabold text-library-900"></h2>
+      <button type="button" data-close class="p-2 rounded-xl hover:bg-parchment-200 text-slate-600" aria-label="סגירה">✕</button>
+    </div>
+    <div id="panelBody"></div>
+  </dialog>
+
+  <!-- Sign in -->
+  <dialog id="signInDialog" class="sheet">
+    <div class="space-y-4 text-center">
+      <h3 class="text-lg font-extrabold text-library-900">כניסת עורכים</h3>
+      <p id="signInText" class="text-sm text-slate-600"></p>
+      <div id="googleBtn" class="flex justify-center min-h-[44px]"></div>
+      <p id="signInHelp" class="hidden text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-xl p-3"></p>
+      <button type="button" data-close class="btn-secondary w-full">ביטול</button>
+    </div>
+  </dialog>
+
+  <!-- Scanner -->
+  <dialog id="scanDialog" class="sheet">
+    <div class="space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-extrabold text-library-900">סריקת ברקוד</h3>
+        <button type="button" data-close class="p-2 rounded-xl hover:bg-parchment-200 text-slate-600" aria-label="סגירה">✕</button>
+      </div>
+      <div id="scanView" class="rounded-2xl overflow-hidden bg-slate-900 min-h-[200px]" dir="ltr"></div>
+      <p id="scanStatus" class="text-sm text-slate-600 text-center"></p>
+    </div>
+  </dialog>
+
+  <!-- A background save failed. Stays until dismissed, unlike a toast. -->
+  <dialog id="saveErrorDialog" class="sheet">
+    <div class="space-y-4 text-center">
+      <h3 class="text-lg font-extrabold text-red-800">השינוי לא נשמר</h3>
+      <p id="saveErrorText" class="text-sm text-slate-600 whitespace-pre-line"></p>
+      <button type="button" data-close class="btn-primary w-full">הבנתי</button>
+    </div>
+  </dialog>
+
+  <div id="savingBadge" role="status" class="hidden fixed bottom-4 left-4 z-40 px-3 py-1.5 rounded-xl bg-library-900 text-white text-xs font-bold shadow-md pointer-events-none">שומר...</div>
+
+  <div id="toast" role="status" class="toast hidden"></div>
+
+  <script src="config.js"></script>
+  <script src="logic.js"></script>
+  <script src="core.js"></script>
+  <script src="api.js"></script>
+  <script src="scan.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
