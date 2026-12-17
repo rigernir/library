@@ -1,0 +1,245 @@
+/**
+ * Backend access. Both implementations expose:
+ *   load() -> snapshot            (public)
+ *   call(action, payload) -> data (needs a signed-in user)
+ *   getSession() / signOut() / renderSignIn(element, onSignedIn)
+ * Failures are thrown as { code, details }.
+ */
+(function () {
+  'use strict';
+  var cfg = window.CONFIG || {};
+
+  function apiError(code, details) {
+    var e = new Error(code);
+    e.code = code;
+    e.details = details || null;
+    return e;
+  }
+
+  function createRemote() {
+    // The ID token lives only in this variable. It is never written to any storage.
+    var token = null;
+    // Not a credential: only remembers that this browser signed in before, so that
+    // silent sign-in is attempted on page load and anonymous viewers see no Google prompt.
+    var HINT_KEY = 'riger-library-signed-in';
+    var gisReady = null;
+    var onCredential = function () {};
+
+    function hint(value) {
+      try {
+        if (value === undefined) return localStorage.getItem(HINT_KEY) === '1';
+        if (value) localStorage.setItem(HINT_KEY, '1');
+        else localStorage.removeItem(HINT_KEY);
+      } catch (e) { /* storage unavailable */ }
+      return false;
+    }
+    // Earlier versions of this file stored the token here.
+    try { localStorage.removeItem('riger-library-token'); } catch (e) { /* storage unavailable */ }
+
+    function decode(t) {
+      // Used only for the expiry time on the client. The server does the real verification.
+      var part = t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      while (part.length % 4) part += '=';
+      return JSON.parse(atob(part));
+    }
+
+    function loadGis() {
+      if (!gisReady) {
+        gisReady = new Promise(function (resolve, reject) {
+          var s = document.createElement('script');
+          s.src = 'https://accounts.google.com/gsi/client';
+          s.async = true;
+          s.onload = function () {
+            google.accounts.id.initialize({
+              client_id: cfg.GOOGLE_CLIENT_ID,
+              auto_select: true,
+              callback: function (resp) {
+                token = resp.credential;
+                hint(true);
+                onCredential();
+              },
+            });
+            resolve();
+          };
+          s.onerror = function () {
+            gisReady = null;
+            s.remove();
+            reject(apiError('NETWORK'));
+          };
+          document.head.appendChild(s);
+        });
+      }
+      return gisReady;
+    }
+
+    async function request(options) {
+      var res, body;
+      var controller = new AbortController();
+      var timer = setTimeout(function () { controller.abort(); }, 45000);
+      try {
+        res = await fetch(cfg.WEB_APP_URL, Object.assign({ redirect: 'follow', signal: controller.signal }, options));
+        body = await res.json();
+      } catch (e) {
+        throw apiError('NETWORK');
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!body.ok) throw apiError(body.error.code, body.error.details);
+      return body.data;
+    }
+
+    return {
+      isMock: false,
+      load: function () { return request({ method: 'GET' }); },
+      call: async function (action, payload) {
+        if (!token) throw apiError('TOKEN_EXPIRED');
+        var exp = 0;
+        try { exp = decode(token).exp * 1000; } catch (e) { /* treated as expired */ }
+        if (exp < Date.now() + 5000) throw apiError('TOKEN_EXPIRED');
+        return request({
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: action, idToken: token, payload: payload || {} }),
+        });
+      },
+      getSession: function () { return !!token; },
+      /** True if a call can go out now, without asking the user to sign in first. */
+      canCall: function () {
+        try { return !!token && decode(token).exp * 1000 > Date.now() + 60000; } catch (e) { return false; }
+      },
+      /** The token stopped working. Keeps the hint, so silent renewal stays possible. */
+      dropToken: function () { token = null; },
+      signOut: function () {
+        token = null;
+        hint(false);
+        if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
+      },
+      trySilent: async function (onSignedIn) {
+        if (!hint()) return;
+        try {
+          await loadGis();
+        } catch (e) {
+          return; // viewing works without Google
+        }
+        onCredential = onSignedIn;
+        google.accounts.id.prompt();
+      },
+      renderSignIn: async function (el, onSignedIn) {
+        onCredential = onSignedIn;
+        await loadGis();
+        el.replaceChildren();
+        google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', locale: 'he' });
+        // Silent renewal where the browser allows it; the button stays as the fallback.
+        google.accounts.id.prompt();
+      },
+    };
+  }
+
+  function parseCsv(text) {
+    var rows = [], row = [], cell = '', quoted = false;
+    text = text.replace(/^\uFEFF/, '');
+    for (var i = 0; i < text.length; i++) {
+      var ch = text[i];
+      if (quoted) {
+        if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (ch === '"') quoted = false;
+        else cell += ch;
+      } else if (ch === '"') quoted = true;
+      else if (ch === ',') { row.push(cell); cell = ''; }
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        row.push(cell); cell = '';
+        rows.push(row); row = [];
+      } else cell += ch;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+
+  function createMock() {
+    // Stand-in for the server's SHA-256. The mock only needs "changes when the row changes".
+    function hash(s) {
+      var a = 0x811c9dc5, b = 0x01000193;
+      for (var i = 0; i < s.length; i++) {
+        a = Math.imul(a ^ s.charCodeAt(i), 0x01000193);
+        b = Math.imul(b ^ s.charCodeAt(i), 0x5bd1e995);
+      }
+      return ((a >>> 0).toString(36) + (b >>> 0).toString(36) + '000000000000').slice(0, 12);
+    }
+    var state = null;
+    var log = [];
+    var session = null; // 'editor' | 'viewer' | null
+    var users = {
+      editor: { email: 'editor@mock.local', name: 'ניר', isEditor: true },
+      viewer: { email: 'viewer@mock.local', name: 'אורח', isEditor: false },
+    };
+
+    async function ensure() {
+      if (state) return;
+      var res = await fetch('dev/seed.csv');
+      if (!res.ok) throw apiError('NO_SEED');
+      var rows = parseCsv(await res.text()).slice(1).filter(function (r) { return r.join('').trim(); });
+      var books = rows.map(function (r) {
+        return {
+          id: crypto.randomUUID(), title: r[0].trim(), author: r[1].trim(), genre: r[2].trim(), location: r[3].trim(),
+          series: '', volume: '', isbn: '', lentTo: '', lentDate: '', deleted: false, deletedBy: '', deletedAt: '',
+        };
+      });
+      var uniq = function (k) { return Array.from(new Set(books.map(function (b) { return b[k]; }))); };
+      state = { books: books, locations: uniq('location'), genres: uniq('genre') };
+    }
+
+    var pause = function () { return new Promise(function (r) { setTimeout(r, 120); }); };
+
+    return {
+      isMock: true,
+      load: async function () {
+        await ensure();
+        return Core.snapshot(state, hash);
+      },
+      call: async function (action, payload) {
+        await ensure();
+        await pause();
+        if (!session) throw apiError('TOKEN_EXPIRED');
+        var user = users[session];
+        if (action === 'whoami') return user;
+        if (!user.isEditor) throw apiError('NOT_EDITOR');
+        if (action === 'listDeleted') {
+          return Core.deletedBooks(state).map(function (b) {
+            if (b.deletedBy === user.email) b.deletedBy = user.name;
+            return b;
+          });
+        }
+        if (action === 'getLog') {
+          return log.slice(-200).reverse().map(function (e) { return Object.assign({ name: user.name }, e); });
+        }
+        var out = Core.run(state, action, JSON.parse(JSON.stringify(payload || {})), {
+          email: user.email, now: new Date().toISOString(), uuid: function () { return crypto.randomUUID(); }, hash: hash,
+        });
+        state = Core.apply(state, out);
+        log = log.concat(out.logs);
+        return Core.snapshot(state, hash);
+      },
+      getSession: function () { return !!session; },
+      canCall: function () { return !!session; },
+      dropToken: function () { session = null; },
+      signOut: function () { session = null; },
+      trySilent: async function () {},
+      expire: function () { session = null; },
+      renderSignIn: async function (el, onSignedIn) {
+        el.replaceChildren();
+        [['editor', 'כניסה כעורך (פיתוח)'], ['viewer', 'כניסה כצופה (פיתוח)']].forEach(function (o) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'btn-secondary text-sm mx-1';
+          b.dataset.mockUser = o[0];
+          b.textContent = o[1];
+          b.onclick = function () { session = o[0]; onSignedIn(); };
+          el.appendChild(b);
+        });
+      },
+    };
+  }
+
+  window.api = cfg.USE_MOCK ? createMock() : createRemote();
+})();

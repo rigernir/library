@@ -1,0 +1,53 @@
+body { background-color: #FDFBF7; color: #1E293B; -webkit-tap-highlight-color: transparent; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+body:not(.is-editor) .editor-only { display: none !important; }
+
+dialog.sheet {
+  width: calc(100% - 2rem);
+  max-width: 28rem;
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  background: #FDFBF7;
+  color: #1E293B;
+  border: 1px solid #DECDB3;
+  border-radius: 1.5rem;
+  padding: 1.25rem;
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+}
+dialog.sheet.wide { max-width: 40rem; }
+dialog.sheet::backdrop { background: rgb(15 23 42 / 0.6); }
+
+.lbl { display: block; font-size: .875rem; font-weight: 700; color: #334155; margin-bottom: .25rem; }
+/* 16px minimum, otherwise iOS Safari zooms the page on focus */
+.field {
+  width: 100%; background: #fff; border: 1px solid #DECDB3; border-radius: .75rem;
+  padding: .625rem .875rem; font-size: 16px; outline: none; min-height: 46px;
+}
+.field:focus { border-color: #1E293B; }
+.btn-primary, .btn-secondary {
+  padding: .75rem 1rem; border-radius: .75rem; font-weight: 700; transition: background .15s;
+}
+.btn-primary { background: #8B3A3A; color: #fff; }
+.btn-primary:hover { background: #702C2C; }
+.btn-primary.danger { background: #dc2626; }
+.btn-secondary { background: #EDE3D2; color: #1e293b; }
+.btn-secondary:hover { background: #DECDB3; }
+button:disabled { opacity: .5; cursor: default; }
+
+.spinner {
+  width: 2.25rem; height: 2.25rem; border-radius: 999px;
+  border: 3px solid #EDE3D2; border-top-color: #8B3A3A; animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.toast {
+  position: fixed; left: 50%; bottom: calc(1.25rem + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  width: max-content; max-width: calc(100% - 2rem); z-index: 100;
+  background: #1E293B; color: #fff; padding: .75rem 1.25rem; border-radius: 1rem;
+  font-size: .875rem; font-weight: 500; box-shadow: 0 10px 25px rgb(0 0 0 / .25);
+  margin: 0; border: 0; inset: auto auto calc(1.25rem + env(safe-area-inset-bottom)) 50%;
+}
+.toast.error { background: #991b1b; }
+.toast.hidden { display: none; }

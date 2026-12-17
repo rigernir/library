@@ -1,0 +1,1105 @@
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var PAGE_SIZE = 120;
+  var NEW_VALUE = '__new__';
+  var LENT = '__lent__';
+
+  // Colors are assigned by position in the settings lists, so any number of values works.
+  var PALETTE = [
+    'bg-indigo-50 text-indigo-800 border-indigo-200',
+    'bg-rose-50 text-rose-800 border-rose-200',
+    'bg-amber-50 text-amber-800 border-amber-200',
+    'bg-emerald-50 text-emerald-800 border-emerald-200',
+    'bg-sky-50 text-sky-800 border-sky-200',
+    'bg-purple-50 text-purple-800 border-purple-200',
+    'bg-orange-50 text-orange-800 border-orange-200',
+    'bg-teal-50 text-teal-800 border-teal-200',
+    'bg-pink-50 text-pink-800 border-pink-200',
+    'bg-lime-50 text-lime-800 border-lime-200',
+    'bg-cyan-50 text-cyan-800 border-cyan-200',
+    'bg-red-50 text-red-800 border-red-200',
+    'bg-yellow-50 text-yellow-800 border-yellow-200',
+    'bg-slate-100 text-slate-700 border-slate-200',
+  ];
+
+  var state = {
+    books: [], byId: {}, keys: {}, locations: [], genres: [],
+    query: '', location: null, genre: null, lentOnly: false, sort: 'title',
+    scanResult: null, // { isbn, book: {title, author} | null, state: 'looking' | 'done' }
+    user: null, visible: [], rendered: 0, loaded: false,
+  };
+
+  function esc(v) {
+    return String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function colorOf(list, value) {
+    var i = state[list].indexOf(value);
+    return i < 0 ? PALETTE[PALETTE.length - 1] : PALETTE[i % PALETTE.length];
+  }
+
+  function formatDate(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+    return m ? m[3] + '/' + m[2] + '/' + m[1] : String(iso || '');
+  }
+
+  function formatDateTime(iso) {
+    var d = new Date(iso);
+    if (isNaN(d)) return String(iso || '');
+    return d.toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function today() {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
+  }
+
+  // ---------- feedback ----------
+
+  var toastTimer;
+  function toast(msg, isError) {
+    var t = $('toast');
+    // A modal dialog sits in the top layer, so the toast has to live inside it to be seen.
+    var open = document.querySelectorAll('dialog[open]');
+    (open.length ? open[open.length - 1] : document.body).appendChild(t);
+    t.textContent = msg;
+    t.className = 'toast' + (isError ? ' error' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = 'toast hidden'; }, 3800);
+  }
+
+  var FIELD_NAMES = { title: 'שם הספר', author: 'שם הסופר/ת', location: 'מיקום', genre: 'ז׳אנר', lentTo: 'שם השואל/ת', lentDate: 'תאריך', value: 'שם', newValue: 'שם' };
+  function errorText(e) {
+    var d = e.details || {};
+    switch (e.code) {
+      case 'NETWORK': return 'בעיית רשת. בדקו את החיבור לאינטרנט ונסו שוב.';
+      case 'NO_TOKEN':
+      case 'TOKEN_EXPIRED': return 'ההתחברות פגה. היכנסו שוב.';
+      case 'INVALID_TOKEN': return 'ההתחברות לא תקינה. היכנסו שוב.';
+      case 'NOT_EDITOR': return 'אין לך הרשאת עריכה.';
+      case 'AUTH_UNAVAILABLE': return 'גוגל לא זמינה כרגע לאימות. נסו שוב בעוד רגע.';
+      case 'CONFLICT': return 'מישהו אחר שינה את הספר בינתיים. הרשימה עודכנה, בדקו ונסו שוב.';
+      case 'NOT_FOUND': return 'הפריט כבר לא קיים. רעננו את הדף.';
+      case 'BUSY': return 'השרת עסוק כרגע. נסו שוב בעוד כמה שניות.';
+      case 'EXISTS': return 'הערך הזה כבר קיים ברשימה.';
+      case 'IN_USE': return 'הערך נמצא בשימוש ב-' + d.count + ' ספרים.';
+      case 'NOT_MIGRATED': return 'הגיליון עדיין לא הוכן (צריך להריץ migrate).';
+      case 'NO_SEED': return 'חסר הקובץ dev/seed.csv של מצב הפיתוח.';
+      case 'VALIDATION':
+        if (d.reason === 'required') return 'חסר: ' + (FIELD_NAMES[d.field] || d.field);
+        if (d.reason === 'too_long') return 'הטקסט ארוך מדי: ' + (FIELD_NAMES[d.field] || d.field);
+        return 'הנתונים לא תקינים' + (d.field ? ': ' + (FIELD_NAMES[d.field] || d.field) : '') + '.';
+      default: return 'משהו השתבש. נסו שוב.';
+    }
+  }
+
+  /** Resolves true for the main button, 'alt' for the optional second choice, false for cancel. */
+  function confirmBox(title, text, okLabel, danger, altLabel) {
+    var dlg = $('confirmDialog');
+    $('confirmTitle').textContent = title;
+    $('confirmText').textContent = text;
+    $('confirmOk').textContent = okLabel;
+    $('confirmOk').className = 'btn-primary flex-1' + (danger ? ' danger' : '');
+    $('confirmAlt').textContent = altLabel || '';
+    $('confirmAlt').classList.toggle('hidden', !altLabel);
+    return new Promise(function (resolve) {
+      var answer = false;
+      $('confirmOk').onclick = function () { answer = true; dlg.close(); };
+      $('confirmAlt').onclick = function () { answer = 'alt'; dlg.close(); };
+      $('confirmCancel').onclick = function () { dlg.close(); };
+      dlg.addEventListener('close', function () { resolve(answer); }, { once: true });
+      dlg.showModal();
+    });
+  }
+
+  // ---------- auth ----------
+
+  function setUser(user) {
+    state.user = user;
+    document.body.classList.toggle('is-editor', !!(user && user.isEditor));
+    $('signInBtn').classList.toggle('hidden', !!user);
+    $('userLine').classList.toggle('hidden', !user);
+    $('userName').textContent = user ? 'מחובר/ת: ' + user.name : '';
+    var notice = $('viewOnlyNotice');
+    notice.classList.toggle('hidden', !user || user.isEditor);
+    notice.textContent = user && !user.isEditor
+      ? 'שלום ' + user.name + '! התחברת עם ' + user.email + '. לחשבון הזה יש הרשאת צפייה בלבד. אם צריך גם לערוך, בקשו מבעל הספרייה להוסיף אתכם לרשימת העורכים.'
+      : '';
+    renderGrid();
+    renderBanner();
+  }
+
+  // Google refuses to sign users in inside embedded webviews. Some of them identify
+  // themselves in the user agent; others (WhatsApp on iPhone) do not, hence the delayed hint.
+  var IN_APP_BROWSER = /FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Line\/|; wv\)/i;
+
+  function showSignInHelp(certain) {
+    var help = $('signInHelp');
+    help.textContent = certain
+      ? 'גוגל לא מאפשרת להתחבר מתוך וואטסאפ, פייסבוק או אינסטגרם. פתחו את הקישור ב-Safari או ב-Chrome כדי להתחבר. לצפייה ולחיפוש אין צורך בזה.'
+      : 'לא מצליחים להתחבר? אם פתחתם את הקישור מתוך וואטסאפ, פייסבוק או אינסטגרם, פתחו אותו ב-Safari או ב-Chrome.';
+    help.classList.remove('hidden');
+  }
+
+  /** Shows the sign-in dialog. Resolves true once signed in, false if dismissed. */
+  function promptSignIn(text) {
+    var dlg = $('signInDialog');
+    $('signInText').textContent = text;
+    var inApp = IN_APP_BROWSER.test(navigator.userAgent);
+    $('signInHelp').classList.add('hidden');
+    if (inApp) showSignInHelp(true);
+    var helpTimer = inApp ? null : setTimeout(function () { showSignInHelp(false); }, 8000);
+    return new Promise(function (resolve) {
+      var ok = false;
+      function closed() { clearTimeout(helpTimer); resolve(ok); }
+      dlg.addEventListener('close', closed, { once: true });
+      dlg.showModal();
+      api.renderSignIn($('googleBtn'), function () {
+        ok = true;
+        if (dlg.open) dlg.close();
+        else resolve(true);
+      }).catch(function (e) {
+        showSignInHelp(inApp);
+        toast(errorText(e), true);
+      });
+    });
+  }
+
+  async function refreshUser() {
+    if (!api.getSession()) return setUser(null);
+    try {
+      setUser(await api.call('whoami'));
+    } catch (e) {
+      if (e.code === 'TOKEN_EXPIRED' || e.code === 'INVALID_TOKEN') api.dropToken();
+      else toast(errorText(e), true);
+      setUser(null);
+    }
+  }
+
+  /**
+   * Runs an authenticated call. If the hourly token has expired, asks to sign in again
+   * on top of whatever is open (so typed form data survives) and retries once.
+   */
+  async function authed(action, payload) {
+    try {
+      return await api.call(action, payload);
+    } catch (e) {
+      if (['TOKEN_EXPIRED', 'NO_TOKEN', 'INVALID_TOKEN'].indexOf(e.code) === -1) {
+        if (e.code === 'NOT_EDITOR') refreshUser();
+        throw e;
+      }
+      api.dropToken();
+      if (!(await promptSignIn('ההתחברות פגה. היכנסו שוב כדי להמשיך, מה שהקלדתם יישמר.'))) throw e;
+      await refreshUser();
+      return api.call(action, payload);
+    }
+  }
+
+  // Writes go to the server one at a time, in the order they were made. What is on screen is
+  // the last snapshot from the server plus the optimistic writes that are still on their way.
+  var confirmed = null;
+  var queue = [];
+  var chain = Promise.resolve();
+  var saving = {}; // ids of books with an unconfirmed change: their buttons are locked
+
+  /** Applies a write locally, using the same rules as the server. Throws what the server would. */
+  function predict(s, action, payload) {
+    var out = Core.run(s, action, Object.assign({}, payload, { v: '' }), {
+      email: '', now: new Date().toISOString(),
+      uuid: function () { return crypto.randomUUID(); },
+      hash: function () { return ''; }, // versions are checked by the server only
+    });
+    return { state: Core.apply(s, out), out: out };
+  }
+
+  function enqueue(action, payload, optimistic) {
+    var op = { action: action, payload: payload, optimistic: optimistic };
+    var drop = function () { queue.splice(queue.indexOf(op), 1); };
+    queue.push(op);
+    if (optimistic) show();
+    var result = chain.then(async function () {
+      try {
+        var snap = await authed(action, payload);
+        drop();
+        applySnapshot(snap);
+      } catch (e) {
+        drop();
+        if (optimistic) show();
+        // Awaited, so callers that recover from the failure see the current books. After a
+        // network error we don't know whether the write happened, so ask.
+        if (e.code === 'CONFLICT' || e.code === 'NOT_FOUND' || (optimistic && e.code === 'NETWORK')) await load(true);
+        throw e;
+      }
+    });
+    chain = result.catch(function () {});
+    return result;
+  }
+
+  /** Resolves once the server has confirmed the write. */
+  function write(action, payload) {
+    return enqueue(action, payload, false);
+  }
+
+  /**
+   * Shows the result immediately and saves in the background. Resolves as soon as the screen
+   * is updated, rejects if the change is invalid. A later failure goes to onFail, or to a dialog.
+   * If signing in again is needed first, this waits like write().
+   */
+  async function writeFast(action, payload, what, onFail) {
+    if (!api.canCall()) return write(action, payload);
+    predict({ books: state.books, locations: state.locations, genres: state.genres }, action, payload);
+    enqueue(action, payload, true).catch(function (e) {
+      if (onFail && onFail(e)) return;
+      saveFailed(what + '\n' + errorText(e));
+    });
+  }
+
+  function saveFailed(message) {
+    var dlg = $('saveErrorDialog'), text = $('saveErrorText');
+    $('toast').className = 'toast hidden';
+    if (dlg.open) {
+      text.textContent += '\n\n' + message;
+    } else {
+      text.textContent = message;
+      dlg.showModal();
+    }
+    if ($('panelDialog').open && $('panelTitle').textContent === LISTS_TITLE) renderLists(null);
+  }
+
+  window.addEventListener('beforeunload', function (ev) {
+    if (!queue.length) return;
+    ev.preventDefault();
+    ev.returnValue = '';
+  });
+
+  // ---------- data ----------
+
+  var dataVersion = 0;
+
+  function applySnapshot(snap) {
+    dataVersion++;
+    confirmed = snap;
+    state.loaded = true;
+    show();
+  }
+
+  function show() {
+    var s = confirmed;
+    saving = {};
+    queue.forEach(function (op) {
+      if (!op.optimistic) return;
+      try {
+        var r = predict(s, op.action, op.payload);
+        s = r.state;
+        r.out.updates.forEach(function (b) { saving[b.id] = true; });
+      } catch (e) { /* no longer applies to what the server has; its own response will say */ }
+    });
+    $('savingBadge').classList.toggle('hidden', !queue.some(function (op) { return op.optimistic; }));
+    state.books = s.books.filter(function (b) { return !b.deleted; });
+    state.locations = s.locations;
+    state.genres = s.genres;
+    state.byId = {};
+    state.keys = {};
+    state.books.forEach(function (b) {
+      state.byId[b.id] = b;
+      state.keys[b.id] = Logic.searchKey(b);
+    });
+    if (state.location && state.locations.indexOf(state.location) === -1) state.location = null;
+    if (state.genre && state.genres.indexOf(state.genre) === -1) state.genre = null;
+    render();
+  }
+
+  async function load(quiet) {
+    var v = dataVersion;
+    if (!state.loaded) {
+      $('loading').classList.remove('hidden');
+      $('loadError').classList.add('hidden');
+    }
+    $('refreshBtn').disabled = true;
+    try {
+      var snap = await api.load();
+      // A write finished while this read was in flight: its snapshot is newer.
+      if (v === dataVersion) applySnapshot(snap);
+      if (quiet === 'manual') toast('הרשימה עודכנה');
+    } catch (e) {
+      if (state.loaded) toast(errorText(e), true);
+      else {
+        $('loadErrorText').textContent = errorText(e);
+        $('loadError').classList.remove('hidden');
+      }
+    } finally {
+      $('loading').classList.add('hidden');
+      $('refreshBtn').disabled = false;
+    }
+  }
+
+  // ---------- rendering ----------
+
+  function render() {
+    renderStats();
+    renderChips();
+    renderBanner();
+    renderGrid();
+  }
+
+  function renderStats() {
+    var counts = {};
+    state.books.forEach(function (b) { counts[b.location] = (counts[b.location] || 0) + 1; });
+    var card = function (value, label, count, color) {
+      var active = state.location === value;
+      return '<button data-location="' + esc(value || '') + '" class="text-right rounded-2xl p-3 shadow-sm transition hover:shadow border-2 ' +
+        (value === null ? 'bg-white ' : color + ' ') + (active ? '!border-library-900' : value === null ? 'border-parchment-300' : '') + '">' +
+        '<div class="text-xs font-medium">' + esc(label) + '</div>' +
+        '<div class="text-2xl font-extrabold mt-0.5">' + count + '</div></button>';
+    };
+    $('stats').innerHTML = card(null, 'סה״כ ספרים', state.books.length) +
+      state.locations.map(function (l) { return card(l, l, counts[l] || 0, colorOf('locations', l)); }).join('');
+  }
+
+  function chip(attr, value, label, active) {
+    return '<button ' + attr + '="' + esc(value) + '" class="shrink-0 px-3.5 py-1.5 rounded-xl text-sm font-medium border transition ' +
+      (active ? 'bg-library-900 text-white border-library-900' : 'bg-parchment-50 text-slate-700 border-parchment-300') + '">' + esc(label) + '</button>';
+  }
+
+  function renderChips() {
+    var lent = state.books.filter(function (b) { return b.lentTo; }).length;
+    $('locationChips').innerHTML = chip('data-location', '', 'הכל', !state.location && !state.lentOnly) +
+      state.locations.map(function (l) { return chip('data-location', l, l, state.location === l); }).join('') +
+      chip('data-location', LENT, 'מושאלים' + (lent ? ' (' + lent + ')' : ''), state.lentOnly);
+    $('genreChips').innerHTML = chip('data-genre', '', 'הכל', !state.genre) +
+      state.genres.map(function (g) { return chip('data-genre', g, g, state.genre === g); }).join('');
+  }
+
+  function cardHtml(b) {
+    var series = '';
+    if (b.series || b.volume) {
+      var parts = [];
+      if (b.series) parts.push('סדרה: ' + esc(b.series));
+      if (b.volume) parts.push('כרך ' + esc(b.volume));
+      series = '<p class="text-xs text-library-gold font-bold mt-1">' + parts.join(', ') + '</p>';
+    }
+    var lent = b.lentTo
+      ? '<p class="mt-2 inline-block px-2.5 py-1 rounded-lg bg-orange-100 text-orange-900 text-xs font-bold">📤 מושאל ל-' + esc(b.lentTo) + ' מאז ' + esc(formatDate(b.lentDate)) + '</p>'
+      : '';
+    var btn = 'py-2 px-3 rounded-xl text-xs font-bold border transition ';
+    var actions = '<button data-act="share" class="' + btn + 'flex-1 bg-emerald-50 text-emerald-800 border-emerald-200">שתף בווצאפ</button>';
+    if (state.user && state.user.isEditor && saving[b.id]) {
+      actions += '<span class="py-2 px-3 text-xs font-bold text-slate-500">שומר...</span>';
+    } else if (state.user && state.user.isEditor) {
+      actions += (b.lentTo
+        ? '<button data-act="return" class="' + btn + 'bg-orange-50 text-orange-900 border-orange-200">הוחזר</button>'
+        : '<button data-act="lend" class="' + btn + 'bg-parchment-100 text-slate-700 border-parchment-300">השאל</button>') +
+        '<button data-act="edit" title="עריכה" aria-label="עריכה" class="' + btn + 'bg-parchment-100 border-parchment-300">✏️</button>' +
+        '<button data-act="delete" title="מחיקה" aria-label="מחיקה" class="' + btn + 'bg-red-50 border-red-200">🗑️</button>';
+    }
+    return '<article data-id="' + esc(b.id) + '" class="bg-white border border-parchment-300 hover:border-library-gold/60 rounded-2xl p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between gap-3">' +
+      '<div><div class="flex items-start justify-between gap-2 mb-1.5">' +
+      '<span class="px-2.5 py-0.5 rounded-lg text-xs font-bold border ' + colorOf('locations', b.location) + '">📍 ' + esc(b.location) + '</span>' +
+      (b.genre ? '<span class="px-2.5 py-0.5 rounded-lg text-xs font-semibold ' + colorOf('genres', b.genre) + '">' + esc(b.genre) + '</span>' : '') +
+      '</div><h3 class="text-lg font-extrabold text-library-900 leading-snug mt-2 break-words">' + esc(b.title) + '</h3>' +
+      '<p class="text-sm font-medium text-slate-600 mt-0.5">✍️ ' + esc(b.author) + '</p>' + series + lent +
+      '</div><div class="pt-3 border-t border-parchment-200 flex items-center gap-2">' + actions + '</div></article>';
+  }
+
+  /** The whole-library matches for the current search. Filters never affect this. */
+  function searchMatches() {
+    var s = state.scanResult;
+    if (s) {
+      if (s.state === 'looking') return [];
+      var byIsbn = state.books.filter(function (b) { return b.isbn && Logic.normalizeIsbn(b.isbn) === s.isbn; });
+      if (byIsbn.length) return byIsbn;
+      return s.book ? Logic.search(state.books, s.book.title) : [];
+    }
+    var toks = Logic.tokens(state.query);
+    if (!toks.length) return state.books;
+    return state.books.filter(function (b) { return Logic.matchesTokens(state.keys[b.id], toks); });
+  }
+
+  function renderGrid() {
+    if (!state.loaded) return;
+    var list = searchMatches().filter(function (b) {
+      return (!state.location || b.location === state.location) &&
+        (!state.genre || b.genre === state.genre) && (!state.lentOnly || b.lentTo);
+    });
+    state.visible = Logic.sortBooks(list, state.sort);
+    $('visibleCount').textContent = state.visible.length;
+    $('resetBtn').classList.toggle('hidden', !(state.query || state.scanResult || state.location || state.genre || state.lentOnly));
+    var grid = $('grid');
+    state.rendered = Math.min(PAGE_SIZE, state.visible.length);
+    grid.innerHTML = state.visible.length
+      ? state.visible.slice(0, state.rendered).map(cardHtml).join('')
+      : '<div class="col-span-full bg-white border border-parchment-300 rounded-2xl p-8 text-center space-y-2"><div class="text-4xl">📚</div><div class="text-lg font-bold text-library-900">אין ספרים להצגה</div></div>';
+  }
+
+  function renderMore() {
+    if (state.rendered >= state.visible.length) return;
+    var next = state.visible.slice(state.rendered, state.rendered + PAGE_SIZE);
+    state.rendered += next.length;
+    $('grid').insertAdjacentHTML('beforeend', next.map(cardHtml).join(''));
+  }
+
+  function bannerHtml(tone, icon, title, text, buttons) {
+    var tones = {
+      green: 'bg-emerald-50 border-emerald-500 text-emerald-950',
+      amber: 'bg-amber-50 border-amber-500 text-amber-950',
+      gray: 'bg-white border-slate-300 text-slate-800',
+    };
+    return '<div class="mt-4 rounded-2xl p-4 border-2 ' + tones[tone] + ' flex flex-col lg:flex-row lg:items-center justify-between gap-3">' +
+      '<div class="flex items-start gap-3 min-w-0"><span class="text-2xl leading-none">' + icon + '</span><div class="min-w-0">' +
+      '<div class="font-extrabold text-base sm:text-lg">' + esc(title) + '</div>' +
+      (text ? '<div class="text-xs sm:text-sm break-words">' + esc(text) + '</div>' : '') + '</div></div>' +
+      (buttons.length ? '<div class="flex flex-wrap gap-2">' + buttons.map(function (b) {
+        return '<button type="button" data-banner="' + b[0] + '" class="flex-1 px-4 py-2.5 rounded-xl text-white font-bold text-sm ' +
+          (b[0] === 'add' ? 'bg-library-900' : 'bg-emerald-600') + '">' + esc(b[1]) + '</button>';
+      }).join('') + '</div>' : '') + '</div>';
+  }
+
+  var bannerShare = '';
+
+  function renderBanner() {
+    var el = $('banner');
+    var s = state.scanResult;
+    var q = state.query.trim();
+    if (!state.loaded || (!s && !Logic.tokens(q).length)) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+    el.classList.remove('hidden');
+    if (s && s.state === 'looking') {
+      el.innerHTML = bannerHtml('gray', '⏳', 'בודק את הברקוד...', s.isbn, []);
+      return;
+    }
+    var matches = searchMatches();
+    var editor = state.user && state.user.isEditor;
+    var label = s ? (s.book ? s.book.title : s.isbn) : q;
+
+    if (matches.length) {
+      var one = matches.length === 1 ? matches[0] : null;
+      bannerShare = one
+        ? '📖 בדקתי בספריית ריגר טבק: הספר "' + one.title + '" מאת ' + one.author + ' כבר קיים אצלנו בבית (' + one.location + ')!'
+        : '📖 בדקתי בספריית ריגר טבק: יש לנו כבר ' + matches.length + ' ספרים שמתאימים לחיפוש "' + label + '"';
+      el.innerHTML = bannerHtml('green', '✅',
+        one ? 'קיים בספרייה' : 'קיים בספרייה: ' + matches.length + ' ספרים תואמים',
+        one ? one.title + ', נמצא ב: ' + one.location + (one.lentTo ? ' (כרגע מושאל ל-' + one.lentTo + ')' : '') : 'המיקום של כל ספר מופיע ברשימה למטה',
+        [['share', 'שתף בווצאפ']]);
+    } else if (s && !s.book) {
+      // No ISBN match and no title to search by: this proves nothing, so no "you can buy it".
+      el.innerHTML = bannerHtml('gray', '❓', 'לא הצלחנו לזהות את הספר לפי הברקוד',
+        'זה לא אומר שהוא לא בספרייה. הקלידו את שם הספר או הסופר בשורת החיפוש.',
+        editor ? [['add', 'קניתי, הוסף לספרייה']] : []);
+    } else {
+      bannerShare = 'היי! בדקתי בספריית ריגר טבק והספר "' + label + '" לא מופיע ברשימה. לקנות אותו? 📖';
+      el.innerHTML = bannerHtml('amber', '🛒', 'לא נמצא, אפשר לקנות',
+        s ? 'חיפשנו לפי הברקוד ולפי השם "' + label + '". אם השם בספרייה כתוב אחרת, נסו להקליד אותו.' : '"' + label + '" לא מופיע ברשימת הספרים',
+        [['share', 'שליחה בווצאפ']].concat(editor ? [['add', 'קניתי, הוסף לספרייה']] : []));
+    }
+  }
+
+  function whatsapp(text) {
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener,noreferrer');
+  }
+
+  // ---------- add / edit ----------
+
+  var form = $('bookForm');
+  var editing = null; // { id, v, base } when editing (base: the book as loaded), { id } when adding
+  var formSession = 0; // bumped whenever the form is opened or closed; stale async results check it
+  $('bookDialog').addEventListener('close', function () { formSession++; });
+  var FORM_FIELDS = { title: 'שם הספר', author: 'סופר/ת', location: 'מיקום', genre: 'ז׳אנר', series: 'סדרה', volume: 'כרך', isbn: 'ISBN' };
+
+  // A value that is no longer in the list is not offered: the server would reject it.
+  function fillSelect(select, values, value, placeholder) {
+    var list = values.slice();
+    if (list.indexOf(value) === -1) value = '';
+    select.innerHTML = '<option value="">' + esc(placeholder) + '</option>' +
+      list.map(function (v) { return '<option value="' + esc(v) + '">' + esc(v) + '</option>'; }).join('') +
+      '<option value="' + NEW_VALUE + '">+ חדש</option>';
+    select.value = value || '';
+  }
+
+  function openBookForm(book, prefill) {
+    var src = book || prefill || {};
+    formSession++;
+    editing = book ? { id: book.id, v: book.v, base: book } : { id: crypto.randomUUID() };
+    form.reset();
+    $('bookDialogTitle').textContent = book ? 'עריכת ספר' : 'הוספת ספר חדש';
+    ['title', 'author', 'series', 'volume', 'isbn'].forEach(function (k) { form.elements[k].value = src[k] || ''; });
+    fillSelect(form.elements.location, state.locations, book ? book.location : '', 'בחרו מיקום...');
+    fillSelect(form.elements.genre, state.genres, book ? book.genre : '', 'ללא ז׳אנר');
+    $('newLocationWrap').classList.add('hidden');
+    $('newGenreWrap').classList.add('hidden');
+    $('bookFormError').classList.add('hidden');
+    if (book) {
+      var gone = [['location', 'locations'], ['genre', 'genres']].filter(function (k) {
+        return book[k[0]] && state[k[1]].indexOf(book[k[0]]) === -1;
+      }).map(function (k) { return FORM_FIELDS[k[0]] + ' "' + book[k[0]] + '" כבר לא ברשימה. בחרו ערך אחר.'; });
+      if (gone.length) showFormError(gone.join('\n'));
+    }
+    $('lookupStatus').textContent = '';
+    $('bookDialog').showModal();
+  }
+
+  function showFormError(text) {
+    $('bookFormError').textContent = text;
+    $('bookFormError').classList.remove('hidden');
+  }
+
+  /**
+   * Someone else changed the book while this form was open. Fields the user did not touch
+   * take the current value, fields they did touch keep their text, and both are listed.
+   * The next save is made against the current version.
+   */
+  function rebaseForm() {
+    var cur = state.byId[editing.id];
+    if (!cur) return 'מישהו אחר מחק את הספר בינתיים. אם צריך, אפשר לשחזר אותו מסל המחזור.';
+    var base = editing.base, mine = formPayload(), lines = [];
+    Object.keys(FORM_FIELDS).forEach(function (k) {
+      var theirs = cur[k], isNew = (k === 'location' && mine.newLocation) || (k === 'genre' && mine.newGenre);
+      if (theirs === base[k]) return;
+      if (!isNew && mine[k] === base[k]) {
+        if (k === 'location') fillSelect(form.elements.location, state.locations, theirs, 'בחרו מיקום...');
+        else if (k === 'genre') fillSelect(form.elements.genre, state.genres, theirs, 'ללא ז׳אנר');
+        else form.elements[k].value = theirs;
+        lines.push('• ' + FORM_FIELDS[k] + ': עודכן ל"' + theirs + '"');
+      } else if (isNew || mine[k] !== theirs) {
+        lines.push('• ' + FORM_FIELDS[k] + ': בספרייה עכשיו "' + theirs + '", אצלך "' + mine[k] + '"');
+      }
+    });
+    if (cur.lentTo !== base.lentTo) lines.push('• ' + (cur.lentTo ? 'הספר הושאל ל-' + cur.lentTo : 'הספר סומן כהוחזר'));
+    editing.v = cur.v;
+    editing.base = cur;
+    return 'מישהו אחר שינה את הספר בינתיים. טענו את הגרסה העדכנית.' +
+      (lines.length ? '\n' + lines.join('\n') : '') + '\nבדקו ולחצו "שמור ספר" שוב.';
+  }
+
+  function formPayload() {
+    var el = form.elements;
+    var p = { id: editing.id };
+    if (editing.v) p.v = editing.v;
+    ['title', 'author', 'series', 'volume', 'isbn'].forEach(function (k) { p[k] = el[k].value; });
+    p.newLocation = el.location.value === NEW_VALUE;
+    p.location = p.newLocation ? el.newLocationName.value : el.location.value;
+    p.newGenre = el.genre.value === NEW_VALUE;
+    p.genre = p.newGenre ? el.newGenreName.value : el.genre.value;
+    return p;
+  }
+
+  function describeMatches(matches) {
+    return matches.map(function (m) {
+      return '• ' + m.title + (m.volume ? ' (כרך ' + m.volume + ')' : '') + ', ' + m.author + ' (' + m.location + ')';
+    }).join('\n');
+  }
+
+  /** Resolves 'saved', 'restored' (the user chose to restore a deleted match) or false (cancelled). */
+  async function saveWithDuplicateCheck(action, payload) {
+    try {
+      await write(action, payload);
+      return 'saved';
+    } catch (e) {
+      if (e.code !== 'DUPLICATE') throw e;
+      var level = e.details.level, matches = e.details.matches, list = describeMatches(matches);
+      var answer;
+      if (level === 'deleted') {
+        answer = await confirmBox('הספר הזה נמצא בסל המחזור', 'ספר כזה נמחק בעבר:\n' + list + '\nאפשר לשחזר אותו במקום להוסיף שורה חדשה.',
+          'שחזר', false, 'הוסף כספר חדש');
+        if (answer === true) {
+          await write('restore', { id: matches[0].id });
+          return 'restored';
+        }
+      } else if (level === 'hard') {
+        answer = await confirmBox('הספר הזה כבר קיים בספרייה', 'נמצא ספר עם אותו שם וסופר/ת, או עם אותו ISBN:\n' + list, 'שמור בכל זאת', true);
+      } else {
+        answer = await confirmBox('יש ספר בשם הזה', 'יש בספרייה ספר עם אותו שם, אולי של מישהו אחר:\n' + list, 'זה ספר אחר, שמור', false);
+      }
+      if (!answer) return false;
+      payload.allow = (payload.allow || []).concat([level]);
+      return saveWithDuplicateCheck(action, payload);
+    }
+  }
+
+  /** Title, author etc. unchanged: the server won't ask about duplicates, so no need to wait for it. */
+  function isQuickEdit(p) {
+    return ['title', 'author', 'series', 'volume', 'isbn'].every(function (k) {
+      return p[k].replace(/\s+/g, ' ').trim() === (editing.base[k] || '');
+    });
+  }
+
+  /** A background edit failed: bring the form back with what the user had entered. */
+  function reopenFailedEdit(base, p, e) {
+    if (document.querySelector('dialog[open]')) return false;
+    openBookForm(base);
+    ['title', 'author', 'series', 'volume', 'isbn'].forEach(function (k) { form.elements[k].value = p[k]; });
+    [['location', 'locations', 'newLocation'], ['genre', 'genres', 'newGenre']].forEach(function (k) {
+      var isNew = p[k[2]] && state[k[1]].indexOf(p[k[0]]) === -1;
+      form.elements[k[0]].value = isNew ? NEW_VALUE : p[k[0]];
+      $(k[2] + 'Wrap').classList.toggle('hidden', !isNew);
+      if (isNew) form.elements[k[2] + 'Name'].value = p[k[0]];
+    });
+    showFormError(e.code === 'CONFLICT' || e.code === 'NOT_FOUND' ? rebaseForm() : 'השינוי לא נשמר. ' + errorText(e));
+    return true;
+  }
+
+  form.addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    var p = formPayload();
+    var err = $('bookFormError');
+    err.classList.add('hidden');
+    var missing = !p.title.trim() ? 'title' : !p.author.trim() ? 'author' : !p.location.trim() ? 'location' : p.newGenre && !p.genre.trim() ? 'genre' : null;
+    if (missing) {
+      err.textContent = errorText({ code: 'VALIDATION', details: { reason: 'required', field: missing } });
+      err.classList.remove('hidden');
+      return;
+    }
+    var btn = form.querySelector('[type=submit]');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    var isEdit = !!editing.v;
+    try {
+      var result;
+      if (isEdit && isQuickEdit(p)) {
+        var base = editing.base;
+        await writeFast('edit', p, 'העריכה של "' + base.title + '" לא נשמרה.', function (e) { return reopenFailedEdit(base, p, e); });
+        result = 'saved';
+      } else {
+        result = await saveWithDuplicateCheck(isEdit ? 'edit' : 'add', p);
+      }
+      if (result) {
+        $('bookDialog').close();
+        if (!isEdit) clearSearch();
+        toast(result === 'restored' ? 'הספר שוחזר מסל המחזור' : isEdit ? 'השינויים נשמרו' : 'הספר נוסף לספרייה');
+      }
+    } catch (e) {
+      showFormError(isEdit && (e.code === 'CONFLICT' || e.code === 'NOT_FOUND') ? rebaseForm() : errorText(e));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  form.elements.location.addEventListener('change', function () {
+    $('newLocationWrap').classList.toggle('hidden', this.value !== NEW_VALUE);
+  });
+  form.elements.genre.addEventListener('change', function () {
+    $('newGenreWrap').classList.toggle('hidden', this.value !== NEW_VALUE);
+  });
+
+  $('formScanBtn').addEventListener('click', async function () {
+    var session = formSession;
+    var isbn = await Scanner.scan();
+    if (!isbn || session !== formSession) return;
+    form.elements.isbn.value = isbn;
+    var status = $('lookupStatus');
+    status.textContent = 'מחפש את פרטי הספר...';
+    var info = await Scanner.lookup(isbn);
+    // The form was closed, or reopened for another book, while we were waiting.
+    if (session !== formSession) return;
+    if (!info) {
+      status.textContent = 'לא נמצאו פרטים לברקוד הזה. אפשר למלא ידנית.';
+      return;
+    }
+    // Only fill what is still empty: never overwrite something the user typed.
+    if (!form.elements.title.value.trim()) form.elements.title.value = info.title;
+    if (!form.elements.author.value.trim()) form.elements.author.value = info.author;
+    status.textContent = 'נמצא: ' + info.title + (info.author ? ', ' + info.author : '');
+  });
+
+  // ---------- lending ----------
+
+  var lending = null;
+
+  function openLendForm(book) {
+    lending = { id: book.id, v: book.v, title: book.title };
+    var f = $('lendForm');
+    f.reset();
+    f.elements.lentDate.value = today();
+    $('lendBookName').textContent = book.title + ', ' + book.author;
+    $('lendFormError').classList.add('hidden');
+    $('lendDialog').showModal();
+  }
+
+  $('lendForm').addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    var f = this, btn = f.querySelector('[type=submit]');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      await writeFast('lend', { id: lending.id, v: lending.v, lentTo: f.elements.lentTo.value, lentDate: f.elements.lentDate.value || today() },
+        'ההשאלה של "' + lending.title + '" ל-' + f.elements.lentTo.value + ' לא נשמרה.');
+      $('lendDialog').close();
+      toast('הספר סומן כמושאל');
+    } catch (e) {
+      var message = errorText(e);
+      if (e.code === 'CONFLICT' || e.code === 'NOT_FOUND') {
+        var cur = state.byId[lending.id];
+        if (!cur) message = 'מישהו אחר מחק את הספר בינתיים.';
+        else if (cur.lentTo) message = 'הספר כבר מושאל ל-' + cur.lentTo + '.';
+        else {
+          lending.v = cur.v;
+          message = 'מישהו אחר שינה את הספר בינתיים. טענו את הגרסה העדכנית, לחצו "השאל" שוב.';
+        }
+      }
+      $('lendFormError').textContent = message;
+      $('lendFormError').classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // ---------- card actions ----------
+
+  var pending = {};
+
+  async function cardAction(act, book) {
+    if (act === 'share') {
+      return whatsapp('📖 "' + book.title + '" מאת ' + book.author + ' נמצא בספריית ריגר טבק (' + book.location + ')' + (book.lentTo ? ', כרגע מושאל ל-' + book.lentTo : ''));
+    }
+    if (act === 'edit') return openBookForm(book);
+    if (act === 'lend') return openLendForm(book);
+    if (pending[book.id] || saving[book.id]) return;
+    if (act === 'delete' && !(await confirmBox('מחיקת ספר', 'למחוק את "' + book.title + '"?\nאפשר יהיה לשחזר אותו מסל המחזור.', 'מחק', true))) return;
+    if (act === 'return' && !(await confirmBox('החזרת ספר', '"' + book.title + '" חזר מ-' + book.lentTo + '?', 'הוחזר', false))) return;
+    pending[book.id] = true;
+    try {
+      await writeFast(act, { id: book.id, v: book.v },
+        (act === 'delete' ? 'המחיקה של "' : 'ההחזרה של "') + book.title + '" לא נשמרה.');
+      toast(act === 'delete' ? 'הספר הועבר לסל המחזור' : 'הספר סומן כהוחזר');
+    } catch (e) {
+      toast(errorText(e), true);
+    } finally {
+      delete pending[book.id];
+    }
+  }
+
+  // ---------- panels ----------
+
+  function openPanel(title) {
+    $('panelTitle').textContent = title;
+    $('panelBody').innerHTML = '<div class="py-8"><div class="spinner mx-auto"></div></div>';
+    if (!$('panelDialog').open) $('panelDialog').showModal();
+  }
+
+  async function openBin() {
+    openPanel('סל מחזור');
+    var body = $('panelBody');
+    var list;
+    try {
+      await chain;
+      list = await authed('listDeleted');
+    } catch (e) {
+      body.innerHTML = '<p class="text-sm text-red-700 font-bold">' + esc(errorText(e)) + '</p>';
+      return;
+    }
+    if (!list.length) {
+      body.innerHTML = '<p class="text-sm text-slate-500 text-center py-6">סל המחזור ריק</p>';
+      return;
+    }
+    list.sort(function (a, b) { return String(b.deletedAt).localeCompare(String(a.deletedAt)); });
+    body.innerHTML = '<ul class="space-y-2">' + list.map(function (b) {
+      return '<li class="bg-white border border-parchment-300 rounded-2xl p-3" data-id="' + esc(b.id) + '">' +
+        '<div class="font-bold">' + esc(b.title) + '</div>' +
+        '<div class="text-xs text-slate-600">' + esc(b.author) + ' · ' + esc(b.location) + '</div>' +
+        '<div class="text-xs text-slate-500 mt-1">נמחק ע״י ' + esc(b.deletedBy) + ' ב-' + esc(formatDateTime(b.deletedAt)) + '</div>' +
+        '<div class="flex gap-2 mt-2"><button data-bin="restore" class="btn-secondary text-xs flex-1">שחזור</button>' +
+        '<button data-bin="purge" class="btn-primary danger text-xs flex-1">מחיקה לצמיתות</button></div></li>';
+    }).join('') + '</ul>';
+    body.onclick = async function (ev) {
+      var btn = ev.target.closest('[data-bin]');
+      if (!btn) return;
+      var id = btn.closest('[data-id]').dataset.id;
+      var book = list.filter(function (b) { return b.id === id; })[0];
+      var action = btn.dataset.bin;
+      if (action === 'purge' && !(await confirmBox('מחיקה לצמיתות', '"' + book.title + '" יימחק מהגיליון ולא יופיע יותר בסל המחזור.', 'מחק לצמיתות', true))) return;
+      btn.disabled = true;
+      try {
+        await write(action, { id: id });
+        toast(action === 'purge' ? 'הספר נמחק לצמיתות' : 'הספר שוחזר');
+        openBin();
+      } catch (e) {
+        btn.disabled = false;
+        toast(errorText(e), true);
+      }
+    };
+  }
+
+  var LISTS_TITLE = 'מיקומים וז׳אנרים';
+  var KIND_NAMES = { location: 'המיקום', genre: 'הז׳אנר' };
+
+  function parseJson(s) {
+    try { return s ? JSON.parse(s) : null; } catch (e) { return null; }
+  }
+
+  function logSentence(e) {
+    var who = e.name, b = parseJson(e.before), a = parseJson(e.after);
+    var book = '"' + e.title + '"';
+    if (!e.bookId) {
+      var kind = KIND_NAMES[(a && a.kind) || (b && b.kind)] || 'הערך';
+      if (e.action === 'add') return who + ' הוסיף/ה את ' + kind + ' "' + a.value + '"';
+      if (e.action === 'edit') return who + ' שינה/תה את ' + kind + ' "' + b.value + '" ל"' + a.value + '" (' + a.books + ' ספרים)';
+      return who + ' הסיר/ה את ' + kind + ' "' + (b && b.value) + '"' + (a ? ' והעביר/ה ' + a.books + ' ספרים ל"' + a.movedTo + '"' : '');
+    }
+    switch (e.action) {
+      case 'add': return who + ' הוסיף/ה את ' + book;
+      case 'edit': {
+        var labels = { title: 'שם', author: 'סופר/ת', genre: 'ז׳אנר', location: 'מיקום', series: 'סדרה', volume: 'כרך', isbn: 'ISBN' };
+        var diffs = Object.keys(labels).filter(function (k) { return b && a && (b[k] || '') !== (a[k] || ''); })
+          .map(function (k) { return labels[k] + ': ' + (b[k] || 'ריק') + ' ← ' + (a[k] || 'ריק'); });
+        return who + ' ערך/ה את ' + book + (diffs.length ? ' (' + diffs.join('; ') + ')' : '');
+      }
+      case 'delete': return who + ' מחק/ה את ' + book;
+      case 'restore': return who + ' שחזר/ה את ' + book;
+      case 'purge': return who + ' מחק/ה לצמיתות את ' + book;
+      case 'lend': return who + ' השאיל/ה את ' + book + (a ? ' ל-' + a.lentTo : '');
+      case 'return': return who + ' סימן/ה ש' + book + ' הוחזר' + (b && b.lentTo ? ' מ-' + b.lentTo : '');
+      default: return who + ': ' + e.action + ' ' + book;
+    }
+  }
+
+  async function openLog() {
+    openPanel('יומן שינויים');
+    var body = $('panelBody');
+    body.onclick = null;
+    try {
+      await chain;
+      var list = await authed('getLog');
+      body.innerHTML = list.length
+        ? '<ul class="divide-y divide-parchment-200">' + list.map(function (e) {
+          return '<li class="py-2.5 text-sm">' + esc(logSentence(e)) + '<div class="text-xs text-slate-500">ב-' + esc(formatDateTime(e.time)) + '</div></li>';
+        }).join('') + '</ul>'
+        : '<p class="text-sm text-slate-500 text-center py-6">עדיין אין שינויים</p>';
+    } catch (e) {
+      body.innerHTML = '<p class="text-sm text-red-700 font-bold">' + esc(errorText(e)) + '</p>';
+    }
+  }
+
+  /** mode: null, or { kind, value, type: 'rename' | 'move' } for the row being worked on. */
+  function renderLists(mode) {
+    var section = function (kind, title, key) {
+      var rows = state[key].map(function (v) {
+        var count = state.books.filter(function (b) { return b[kind] === v; }).length;
+        var inner;
+        if (mode && mode.kind === kind && mode.value === v && mode.type === 'rename') {
+          inner = '<input class="field" data-input value="' + esc(v) + '" maxlength="100" aria-label="שם חדש" />' +
+            '<div class="flex gap-2 mt-2"><button data-do="rename" class="btn-primary text-xs flex-1">שמור</button><button data-do="cancel" class="btn-secondary text-xs flex-1">ביטול</button></div>';
+        } else if (mode && mode.kind === kind && mode.value === v && mode.type === 'move') {
+          var others = state[key].filter(function (x) { return x !== v; });
+          inner = '<p class="text-sm">"' + esc(v) + '" נמצא בשימוש ב-' + count + ' ספרים. ' +
+            (others.length ? 'בחרו לאן להעביר אותם ואז הוא יוסר:' : 'צריך להוסיף ערך אחר לפני שאפשר להסיר אותו.') + '</p>' +
+            (others.length ? '<select class="field mt-2" data-input><option value="">בחרו...</option>' + others.map(function (x) { return '<option>' + esc(x) + '</option>'; }).join('') + '</select>' : '') +
+            '<div class="flex gap-2 mt-2">' + (others.length ? '<button data-do="move" class="btn-primary danger text-xs flex-1">העבר והסר</button>' : '') + '<button data-do="cancel" class="btn-secondary text-xs flex-1">ביטול</button></div>';
+        } else {
+          inner = '<div class="flex items-center gap-2"><span class="px-2.5 py-1 rounded-lg text-sm font-bold border ' + colorOf(key, v) + '">' + esc(v) + '</span>' +
+            '<span class="text-xs text-slate-500 flex-1">' + count + ' ספרים</span>' +
+            '<button data-do="edit" class="btn-secondary text-xs !py-2">שינוי שם</button>' +
+            '<button data-do="remove" class="btn-secondary text-xs !py-2">הסרה</button></div>';
+        }
+        return '<li class="bg-white border border-parchment-300 rounded-2xl p-2.5" data-kind="' + kind + '" data-value="' + esc(v) + '">' + inner + '</li>';
+      }).join('');
+      return '<h3 class="font-extrabold mt-4 mb-2">' + title + '</h3><ul class="space-y-2">' + rows + '</ul>' +
+        '<div class="flex gap-2 mt-2" data-kind="' + kind + '"><input class="field min-w-0" data-input placeholder="הוספת ערך חדש..." maxlength="100" /><button data-do="add" class="btn-primary text-sm shrink-0">הוסף</button></div>';
+    };
+    $('panelBody').innerHTML = section('location', 'מיקומים', 'locations') + section('genre', 'ז׳אנרים', 'genres');
+  }
+
+  function openLists() {
+    openPanel(LISTS_TITLE);
+    renderLists(null);
+    var body = $('panelBody');
+    var busy = false;
+    body.onclick = async function (ev) {
+      var btn = ev.target.closest('[data-do]');
+      if (!btn || busy) return;
+      var row = btn.closest('[data-kind]');
+      var kind = row.dataset.kind, value = row.dataset.value;
+      var input = row.querySelector('[data-input]');
+      var run = async function (action, payload, msg) {
+        busy = true;
+        btn.disabled = true;
+        try {
+          await writeFast(action, payload, 'השינוי ברשימה לא נשמר.');
+          renderLists(null);
+          toast(msg);
+        } catch (e) {
+          if (e.code === 'IN_USE') renderLists({ kind: kind, value: value, type: 'move' });
+          else toast(errorText(e), true);
+        } finally {
+          busy = false;
+          btn.disabled = false;
+        }
+      };
+      switch (btn.dataset.do) {
+        case 'cancel': return renderLists(null);
+        case 'edit': return renderLists({ kind: kind, value: value, type: 'rename' });
+        case 'add': return run('addValue', { kind: kind, value: input.value }, 'נוסף');
+        case 'rename': return run('renameValue', { kind: kind, value: value, newValue: input.value }, 'השם עודכן');
+        case 'move':
+          if (!input.value) return toast('בחרו לאן להעביר את הספרים', true);
+          return run('removeValue', { kind: kind, value: value, moveTo: input.value }, 'הספרים הועברו והערך הוסר');
+        case 'remove': {
+          if (state.books.some(function (b) { return b[kind] === value; })) return renderLists({ kind: kind, value: value, type: 'move' });
+          if (!(await confirmBox('הסרה', 'להסיר את "' + value + '" מהרשימה?', 'הסר', true))) return;
+          return run('removeValue', { kind: kind, value: value }, 'הוסר');
+        }
+      }
+    };
+  }
+
+  // ---------- CSV ----------
+
+  function exportCsv() {
+    if (!state.loaded) return;
+    var rows = [['שם הספר', 'סופר', 'סוג ספר', 'מיקום', 'סדרה', 'כרך', 'ISBN', 'מושאל ל', 'תאריך השאלה']]
+      .concat(Logic.sortBooks(state.books, 'title').map(function (b) {
+        return [b.title, b.author, b.genre, b.location, b.series, b.volume, b.isbn, b.lentTo, b.lentDate];
+      }));
+    var text = '\uFEFF' + rows.map(function (r) { return r.map(Logic.csvCell).join(','); }).join('\r\n');
+    var url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'ספריית_ריגר_טבק_' + today() + '.csv';
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  // ---------- search, filters ----------
+
+  function clearSearch() {
+    state.query = '';
+    state.scanResult = null;
+    $('searchInput').value = '';
+    $('clearSearchBtn').classList.add('hidden');
+    renderBanner();
+    renderGrid();
+  }
+
+  function clearFilters() {
+    state.location = null;
+    state.genre = null;
+    state.lentOnly = false;
+    renderStats();
+    renderChips();
+  }
+
+  var searchTimer;
+  $('searchInput').addEventListener('input', function () {
+    var value = this.value;
+    clearTimeout(searchTimer);
+    $('clearSearchBtn').classList.toggle('hidden', !value);
+    searchTimer = setTimeout(function () {
+      // A new search starts from the whole library; chips can narrow it afterwards.
+      if (!state.query && value) clearFilters();
+      state.query = value;
+      state.scanResult = null;
+      renderBanner();
+      renderGrid();
+    }, 150);
+  });
+  $('searchForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    $('searchInput').blur();
+  });
+  $('clearSearchBtn').addEventListener('click', function () {
+    clearTimeout(searchTimer);
+    clearSearch();
+  });
+
+  var scanSeq = 0;
+  $('searchScanBtn').addEventListener('click', async function () {
+    var isbn = await Scanner.scan();
+    if (!isbn) return;
+    var seq = ++scanSeq;
+    clearTimeout(searchTimer);
+    clearFilters();
+    state.query = '';
+    $('searchInput').value = '';
+    $('clearSearchBtn').classList.add('hidden');
+    var known = state.books.some(function (b) { return b.isbn && Logic.normalizeIsbn(b.isbn) === isbn; });
+    var result = state.scanResult = { isbn: isbn, book: null, state: known ? 'done' : 'looking' };
+    renderBanner();
+    renderGrid();
+    if (known) return;
+    var info = await Scanner.lookup(isbn);
+    if (seq !== scanSeq || state.scanResult !== result) return;
+    result.book = info;
+    result.state = 'done';
+    renderBanner();
+    renderGrid();
+  });
+
+  $('banner').addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-banner]');
+    if (!btn) return;
+    if (btn.dataset.banner === 'share') return whatsapp(bannerShare);
+    var s = state.scanResult;
+    openBookForm(null, s
+      ? { isbn: s.isbn, title: s.book ? s.book.title : '', author: s.book ? s.book.author : '' }
+      : { title: state.query.trim() });
+  });
+
+  function onLocationClick(ev) {
+    var btn = ev.target.closest('[data-location]');
+    if (!btn) return;
+    var v = btn.dataset.location;
+    state.lentOnly = v === LENT;
+    state.location = v && v !== LENT ? v : null;
+    renderStats();
+    renderChips();
+    renderGrid();
+  }
+  $('locationChips').addEventListener('click', onLocationClick);
+  $('stats').addEventListener('click', onLocationClick);
+  $('genreChips').addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-genre]');
+    if (!btn) return;
+    state.genre = btn.dataset.genre || null;
+    renderChips();
+    renderGrid();
+  });
+  $('sortSelect').addEventListener('change', function () {
+    state.sort = this.value;
+    renderGrid();
+  });
+  $('resetBtn').addEventListener('click', function () {
+    clearFilters();
+    clearSearch();
+  });
+
+  $('grid').addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-act]');
+    if (!btn) return;
+    var book = state.byId[btn.closest('[data-id]').dataset.id];
+    if (book) cardAction(btn.dataset.act, book);
+  });
+
+  new IntersectionObserver(function (entries) {
+    if (entries[0].isIntersecting) renderMore();
+  }, { rootMargin: '800px' }).observe($('sentinel'));
+
+  // ---------- wiring ----------
+
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-close]');
+    if (btn) btn.closest('dialog').close();
+  });
+  $('addBtn').addEventListener('click', function () { openBookForm(null); });
+  $('binBtn').addEventListener('click', openBin);
+  $('logBtn').addEventListener('click', openLog);
+  $('listsBtn').addEventListener('click', openLists);
+  $('exportBtn').addEventListener('click', exportCsv);
+  $('refreshBtn').addEventListener('click', function () { load('manual'); });
+  $('retryBtn').addEventListener('click', function () { load(); });
+  $('signInBtn').addEventListener('click', async function () {
+    if (await promptSignIn('היכנסו עם חשבון הגוגל שלכם כדי להוסיף ולערוך ספרים. לצפייה ולחיפוש אין צורך להתחבר.')) refreshUser();
+  });
+  $('signOutBtn').addEventListener('click', function () {
+    api.signOut();
+    setUser(null);
+  });
+
+  if (api.isMock) $('mockBar').classList.remove('hidden');
+  load();
+  api.trySilent(refreshUser);
+  refreshUser();
+})();
