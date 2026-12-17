@@ -26,7 +26,7 @@
     return libReady;
   }
 
-  /** Opens the camera dialog. Resolves with an ISBN-13, or null if the user closed it. */
+  /** Opens the camera dialog. Resolves with a 13-digit barcode (ISBN or product barcode), or null if the user closed it. */
   function scan() {
     var dialog = document.getElementById('scanDialog');
     var status = document.getElementById('scanStatus');
@@ -59,10 +59,8 @@
             { fps: 10, qrbox: function (w, h) { return { width: Math.floor(w * 0.85), height: Math.floor(Math.min(h * 0.6, w * 0.5)) }; } },
             function (text) {
               if (result) return;
-              if (!Logic.isIsbn13(text)) {
-                status.textContent = 'זה לא ברקוד ISBN (אולי מדבקה של החנות). חפשו ברקוד שמתחיל ב-978 או 979.';
-                return;
-              }
+              // A misread: the check digit does not add up. Keep scanning.
+              if (!Logic.isEan13(text)) return;
               result = text;
               // Deferred: stopping the scanner from inside its own callback is unreliable.
               setTimeout(function () { dialog.close(); }, 0);
@@ -94,6 +92,8 @@
 
   /** Resolves with { title, author } or null. Never throws. */
   async function lookup(isbn) {
+    // Product barcodes are not in the book databases.
+    if (!Logic.isIsbn13(isbn)) return null;
     var q = encodeURIComponent(isbn);
     var g = await fetchJson('https://www.googleapis.com/books/v1/volumes?q=isbn:' + q);
     var info = g && g.items && g.items[0] && g.items[0].volumeInfo;

@@ -40,6 +40,15 @@ var Logic = (function () {
     return String((10 - (sum % 10)) % 10);
   }
 
+  /** Any valid EAN-13. Many Hebrew books carry only a product barcode (often 729...), no ISBN. */
+  function isEan13(value) {
+    var s = String(value || '');
+    if (!/^\d{13}$/.test(s)) return false;
+    var sum = 0;
+    for (var i = 0; i < 13; i++) sum += Number(s[i]) * (i % 2 ? 3 : 1);
+    return sum % 10 === 0;
+  }
+
   function isIsbn13(value) {
     var s = str(value);
     return /^97[89]\d{10}$/.test(s) && ean13CheckDigit(s.slice(0, 12)) === s.charAt(12);
@@ -141,6 +150,7 @@ var Logic = (function () {
     normalize: normalize,
     normalizeIsbn: normalizeIsbn,
     isIsbn13: isIsbn13,
+    isEan13: isEan13,
     tokens: tokens,
     searchKey: searchKey,
     matchesTokens: matchesTokens,

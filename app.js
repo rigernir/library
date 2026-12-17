@@ -482,8 +482,10 @@
       bannerShare = one
         ? '📖 בדקתי בספריית ריגר טבק: הספר "' + one.title + '" מאת ' + one.author + ' כבר קיים אצלנו בבית (' + one.location + ')!'
         : '📖 בדקתי בספריית ריגר טבק: יש לנו כבר ' + matches.length + ' ספרים שמתאימים לחיפוש "' + label + '"';
-      el.innerHTML = bannerHtml('green', '✅',
-        one ? 'קיים בספרייה' : 'קיים בספרייה: ' + matches.length + ' ספרים תואמים',
+      // A product barcode can be shared by several titles, so a match on it is not proof.
+      var unsure = s && !Logic.isIsbn13(s.isbn);
+      el.innerHTML = bannerHtml(unsure ? 'amber' : 'green', unsure ? '👀' : '✅',
+        unsure ? 'יש בספרייה ספר עם הברקוד הזה. בדקו שזה אותו ספר' : one ? 'קיים בספרייה' : 'קיים בספרייה: ' + matches.length + ' ספרים תואמים',
         one ? one.title + ', נמצא ב: ' + one.location + (one.lentTo ? ' (כרגע מושאל ל-' + one.lentTo + ')' : '') : 'המיקום של כל ספר מופיע ברשימה למטה',
         [['share', 'שתף בווצאפ']]);
     } else if (s && !s.book) {
@@ -611,7 +613,7 @@
           return 'restored';
         }
       } else if (level === 'hard') {
-        answer = await confirmBox('הספר הזה כבר קיים בספרייה', 'נמצא ספר עם אותו שם וסופר/ת, או עם אותו ISBN:\n' + list, 'שמור בכל זאת', true);
+        answer = await confirmBox('הספר הזה כבר קיים בספרייה', 'נמצא ספר עם אותו שם וסופר/ת, או עם אותו ברקוד:\n' + list, 'שמור בכל זאת', true);
       } else {
         answer = await confirmBox('יש ספר בשם הזה', 'יש בספרייה ספר עם אותו שם, אולי של מישהו אחר:\n' + list, 'זה ספר אחר, שמור', false);
       }
