@@ -3,6 +3,10 @@
 html, body { overflow-x: clip; }
 body { position: relative; }
 body { background-color: #FDFBF7; color: #1E293B; -webkit-tap-highlight-color: transparent; }
+/* The search box has its own clear button; hide the browser's, or there are two. */
+#searchInput::-webkit-search-cancel-button,
+#searchInput::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
+#searchInput::-ms-clear { display: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
