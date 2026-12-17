@@ -348,15 +348,17 @@
   function renderStats() {
     var counts = {};
     state.books.forEach(function (b) { counts[b.location] = (counts[b.location] || 0) + 1; });
+    var lent = state.books.filter(function (b) { return b.lentTo; }).length;
     var card = function (value, label, count, color) {
-      var active = state.location === value;
+      var active = value === LENT ? state.lentOnly : value === null ? !state.location && !state.lentOnly : state.location === value;
       return '<button data-location="' + esc(value || '') + '" class="text-right rounded-2xl p-3 shadow-sm transition hover:shadow border-2 ' +
         (value === null ? 'bg-white ' : color + ' ') + (active ? '!border-library-900' : value === null ? 'border-parchment-300' : '') + '">' +
         '<div class="text-xs font-medium">' + esc(label) + '</div>' +
         '<div class="text-2xl font-extrabold mt-0.5">' + count + '</div></button>';
     };
     $('stats').innerHTML = card(null, 'סה״כ ספרים', state.books.length) +
-      state.locations.map(function (l) { return card(l, l, counts[l] || 0, colorOf('locations', l)); }).join('');
+      state.locations.map(function (l) { return card(l, l, counts[l] || 0, colorOf('locations', l)); }).join('') +
+      card(LENT, 'מושאלים', lent, 'bg-orange-50 text-orange-900 border-orange-200');
   }
 
   function chip(attr, value, label, active) {
@@ -365,30 +367,35 @@
   }
 
   function renderChips() {
-    var lent = state.books.filter(function (b) { return b.lentTo; }).length;
-    $('locationChips').innerHTML = chip('data-location', '', 'הכל', !state.location && !state.lentOnly) +
-      state.locations.map(function (l) { return chip('data-location', l, l, state.location === l); }).join('') +
-      chip('data-location', LENT, 'מושאלים' + (lent ? ' (' + lent + ')' : ''), state.lentOnly);
     $('genreChips').innerHTML = chip('data-genre', '', 'הכל', !state.genre) +
       state.genres.map(function (g) { return chip('data-genre', g, g, state.genre === g); }).join('');
     renderFilterSummary();
   }
 
-  /** Says which filters are on while the filter panel is closed. */
+  /** The three drop-downs show their current choice, so an active filter is visible while closed. */
   function renderFilterSummary() {
-    var parts = [];
-    if (state.lentOnly) parts.push('מושאלים');
-    if (state.location) parts.push(state.location);
-    if (state.genre) parts.push(state.genre);
-    $('filterSummary').textContent = parts.length ? 'מסונן: ' + parts.join(' · ') : 'הכל';
-    $('filterSummary').classList.toggle('font-bold', parts.length > 0);
-    $('filterSummary').classList.toggle('text-library-accent', parts.length > 0);
+    var sortNames = { title: 'שם', author: 'סופר', location: 'מיקום' };
+    var items = {
+      rooms: [state.lentOnly ? 'מושאלים' : state.location || 'חדרים', !!(state.lentOnly || state.location)],
+      genre: [state.genre || 'ז׳אנר', !!state.genre],
+      sort: [state.sort === 'title' ? 'מיון' : 'מיון: ' + sortNames[state.sort], false],
+    };
+    Object.keys(items).forEach(function (k) {
+      var on = items[k][1], toggle = $(k + 'Toggle');
+      $(k + 'Label').textContent = items[k][0];
+      toggle.classList.toggle('text-library-accent', on);
+      toggle.classList.toggle('border-library-accent', on);
+      toggle.classList.toggle('text-library-900', !on);
+      toggle.classList.toggle('border-parchment-300', !on);
+    });
   }
 
-  $('filterToggle').addEventListener('click', function () {
-    var open = $('filterPanel').classList.toggle('hidden') === false;
-    this.setAttribute('aria-expanded', String(open));
-    $('filterArrow').classList.toggle('rotate-180', open);
+  ['rooms', 'genre', 'sort'].forEach(function (k) {
+    $(k + 'Toggle').addEventListener('click', function () {
+      var open = $(k + 'Panel').classList.toggle('hidden') === false;
+      this.setAttribute('aria-expanded', String(open));
+      $(k + 'Arrow').classList.toggle('rotate-180', open);
+    });
   });
 
   function cardHtml(b) {
@@ -1068,7 +1075,6 @@
     renderChips();
     renderGrid();
   }
-  $('locationChips').addEventListener('click', onLocationClick);
   $('stats').addEventListener('click', onLocationClick);
   $('genreChips').addEventListener('click', function (ev) {
     var btn = ev.target.closest('[data-genre]');
@@ -1079,6 +1085,7 @@
   });
   $('sortSelect').addEventListener('change', function () {
     state.sort = this.value;
+    renderFilterSummary();
     renderGrid();
   });
   $('resetBtn').addEventListener('click', function () {

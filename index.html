@@ -83,26 +83,29 @@
       <div id="banner" class="hidden"></div>
     </section>
 
-    <section id="stats" aria-label="ספרים לפי מיקום" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5"></section>
-
-    <section class="bg-white border border-parchment-300 rounded-2xl shadow-sm">
-      <!-- Closed by default: on a phone the chips take most of the screen. -->
-      <button id="filterToggle" type="button" aria-expanded="false" aria-controls="filterPanel" class="w-full flex items-center justify-between gap-3 px-4 py-3 text-right">
-        <span class="min-w-0">
-          <span class="block text-sm font-bold text-library-900">סינון ומיון</span>
-          <span id="filterSummary" class="block text-xs text-slate-500 truncate">הכל</span>
-        </span>
-        <svg id="filterArrow" class="w-5 h-5 shrink-0 text-slate-500 transition-transform" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
-      </button>
-      <div id="filterPanel" class="hidden px-4 pb-4 space-y-3.5">
-        <div>
-          <div class="text-xs font-bold text-slate-500 mb-2">סינון לפי מיקום בבית:</div>
-          <div id="locationChips" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
-        </div>
-        <div>
-          <div class="text-xs font-bold text-slate-500 mb-2">סינון לפי ז׳אנר / סוג ספר:</div>
-          <div id="genreChips" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
-        </div>
+    <!-- Rooms, genre and sort: three separate drop-downs, all closed by default (on a phone they used to fill the screen). -->
+    <section aria-label="סינון ומיון" class="space-y-2.5">
+      <div class="flex flex-wrap gap-2">
+        <button id="roomsToggle" type="button" aria-expanded="false" aria-controls="roomsPanel" class="flex-auto min-w-0 flex items-center justify-between gap-1 px-2.5 py-2.5 rounded-xl border bg-white border-parchment-300 text-sm font-bold text-library-900 shadow-sm">
+          <span id="roomsLabel" class="truncate">חדרים</span>
+          <svg id="roomsArrow" class="w-4 h-4 shrink-0 text-slate-500 transition-transform" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+        </button>
+        <button id="genreToggle" type="button" aria-expanded="false" aria-controls="genrePanel" class="flex-auto min-w-0 flex items-center justify-between gap-1 px-2.5 py-2.5 rounded-xl border bg-white border-parchment-300 text-sm font-bold text-library-900 shadow-sm">
+          <span id="genreLabel" class="truncate">ז׳אנר</span>
+          <svg id="genreArrow" class="w-4 h-4 shrink-0 text-slate-500 transition-transform" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+        </button>
+        <button id="sortToggle" type="button" aria-expanded="false" aria-controls="sortPanel" class="flex-auto min-w-0 flex items-center justify-between gap-1 px-2.5 py-2.5 rounded-xl border bg-white border-parchment-300 text-sm font-bold text-library-900 shadow-sm">
+          <span id="sortLabel" class="truncate">מיון: שם</span>
+          <svg id="sortArrow" class="w-4 h-4 shrink-0 text-slate-500 transition-transform" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+        </button>
+      </div>
+      <div id="roomsPanel" class="hidden">
+        <div id="stats" aria-label="ספרים לפי מיקום" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5"></div>
+      </div>
+      <div id="genrePanel" class="hidden bg-white border border-parchment-300 rounded-2xl p-3.5 shadow-sm">
+        <div id="genreChips" class="flex flex-wrap items-center gap-2"></div>
+      </div>
+      <div id="sortPanel" class="hidden bg-white border border-parchment-300 rounded-2xl p-3.5 shadow-sm">
         <label class="flex items-center gap-2 text-xs font-bold text-slate-500">מיון לפי:
           <select id="sortSelect" class="text-sm bg-parchment-50 border border-parchment-300 rounded-xl px-3 py-1.5 font-medium text-slate-800 outline-none focus:border-library-900">
             <option value="title">שם הספר (א-ת)</option>
@@ -111,7 +114,7 @@
           </select>
         </label>
       </div>
-      <div class="px-4 py-2.5 border-t border-parchment-200 text-sm text-slate-600">
+      <div class="text-sm text-slate-600 px-1">
         מציג <span id="visibleCount" class="font-bold text-library-900">0</span> ספרים
         <button id="resetBtn" class="hidden mr-2 text-xs font-bold text-library-accent underline">אפס סינונים</button>
       </div>
