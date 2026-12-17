@@ -371,7 +371,25 @@
       chip('data-location', LENT, 'מושאלים' + (lent ? ' (' + lent + ')' : ''), state.lentOnly);
     $('genreChips').innerHTML = chip('data-genre', '', 'הכל', !state.genre) +
       state.genres.map(function (g) { return chip('data-genre', g, g, state.genre === g); }).join('');
+    renderFilterSummary();
   }
+
+  /** Says which filters are on while the filter panel is closed. */
+  function renderFilterSummary() {
+    var parts = [];
+    if (state.lentOnly) parts.push('מושאלים');
+    if (state.location) parts.push(state.location);
+    if (state.genre) parts.push(state.genre);
+    $('filterSummary').textContent = parts.length ? 'מסונן: ' + parts.join(' · ') : 'הכל';
+    $('filterSummary').classList.toggle('font-bold', parts.length > 0);
+    $('filterSummary').classList.toggle('text-library-accent', parts.length > 0);
+  }
+
+  $('filterToggle').addEventListener('click', function () {
+    var open = $('filterPanel').classList.toggle('hidden') === false;
+    this.setAttribute('aria-expanded', String(open));
+    $('filterArrow').classList.toggle('rotate-180', open);
+  });
 
   function cardHtml(b) {
     var series = '';

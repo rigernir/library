@@ -85,19 +85,23 @@
 
     <section id="stats" aria-label="ספרים לפי מיקום" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5"></section>
 
-    <section class="bg-white border border-parchment-300 rounded-2xl p-4 shadow-sm space-y-3.5">
-      <div>
-        <div class="text-xs font-bold text-slate-500 mb-2">סינון לפי מיקום בבית:</div>
-        <div id="locationChips" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
-      </div>
-      <div>
-        <div class="text-xs font-bold text-slate-500 mb-2">סינון לפי ז׳אנר / סוג ספר:</div>
-        <div id="genreChips" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
-      </div>
-      <div class="pt-2 border-t border-parchment-200 flex flex-wrap items-center justify-between gap-3">
-        <div class="text-sm text-slate-600">
-          מציג <span id="visibleCount" class="font-bold text-library-900">0</span> ספרים
-          <button id="resetBtn" class="hidden mr-2 text-xs font-bold text-library-accent underline">אפס סינונים</button>
+    <section class="bg-white border border-parchment-300 rounded-2xl shadow-sm">
+      <!-- Closed by default: on a phone the chips take most of the screen. -->
+      <button id="filterToggle" type="button" aria-expanded="false" aria-controls="filterPanel" class="w-full flex items-center justify-between gap-3 px-4 py-3 text-right">
+        <span class="min-w-0">
+          <span class="block text-sm font-bold text-library-900">סינון ומיון</span>
+          <span id="filterSummary" class="block text-xs text-slate-500 truncate">הכל</span>
+        </span>
+        <svg id="filterArrow" class="w-5 h-5 shrink-0 text-slate-500 transition-transform" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+      </button>
+      <div id="filterPanel" class="hidden px-4 pb-4 space-y-3.5">
+        <div>
+          <div class="text-xs font-bold text-slate-500 mb-2">סינון לפי מיקום בבית:</div>
+          <div id="locationChips" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+        </div>
+        <div>
+          <div class="text-xs font-bold text-slate-500 mb-2">סינון לפי ז׳אנר / סוג ספר:</div>
+          <div id="genreChips" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
         </div>
         <label class="flex items-center gap-2 text-xs font-bold text-slate-500">מיון לפי:
           <select id="sortSelect" class="text-sm bg-parchment-50 border border-parchment-300 rounded-xl px-3 py-1.5 font-medium text-slate-800 outline-none focus:border-library-900">
@@ -106,6 +110,10 @@
             <option value="location">מיקום בבית</option>
           </select>
         </label>
+      </div>
+      <div class="px-4 py-2.5 border-t border-parchment-200 text-sm text-slate-600">
+        מציג <span id="visibleCount" class="font-bold text-library-900">0</span> ספרים
+        <button id="resetBtn" class="hidden mr-2 text-xs font-bold text-library-accent underline">אפס סינונים</button>
       </div>
     </section>
 
