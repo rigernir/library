@@ -145,7 +145,50 @@ var Logic = (function () {
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
 
+  /**
+   * Authors already in the library whose name matches what is being typed (3+ letters).
+   * Every typed word must be the start of some word of the name, so "כרי" finds "כריסטופר רייך"
+   * and "רייך" finds it too. Best matches first: name starting with the text, then most books.
+   * location: where most of that author's books are, used to pre-select the location of a new book.
+   */
+  function suggestAuthors(books, query, limit) {
+    var q = normalize(query);
+    if (q.length < 3) return [];
+    var qt = q.split(' ');
+    var groups = {};
+    books.forEach(function (b) {
+      var key = normalize(b.author);
+      if (!key) return;
+      var g = groups[key] || (groups[key] = { key: key, author: str(b.author).trim(), count: 0, locs: {} });
+      g.count++;
+      g.locs[b.location] = (g.locs[b.location] || 0) + 1;
+    });
+    var out = Object.keys(groups).map(function (k) { return groups[k]; }).filter(function (g) {
+      var words = g.key.split(' ');
+      return qt.every(function (t) { return words.some(function (w) { return w.indexOf(t) === 0; }); });
+    });
+    out.sort(function (a, b) {
+      var pa = a.key.indexOf(q) === 0 ? 0 : 1, pb = b.key.indexOf(q) === 0 ? 0 : 1;
+      return pa - pb || b.count - a.count || a.key.localeCompare(b.key, 'he');
+    });
+    return out.slice(0, limit || 6).map(function (g) {
+      var best = Object.keys(g.locs).sort(function (x, y) { return g.locs[y] - g.locs[x] || (x < y ? -1 : 1); })[0];
+      return { author: g.author, count: g.count, location: best || '' };
+    });
+  }
+
+  /** The usual location of an author whose full name is exactly this (ignoring case and punctuation), else ''. */
+  function authorLocation(books, name) {
+    var key = normalize(name);
+    if (!key) return '';
+    var locs = {};
+    books.forEach(function (b) { if (normalize(b.author) === key) locs[b.location] = (locs[b.location] || 0) + 1; });
+    return Object.keys(locs).sort(function (x, y) { return locs[y] - locs[x] || (x < y ? -1 : 1); })[0] || '';
+  }
+
   return {
+    suggestAuthors: suggestAuthors,
+    authorLocation: authorLocation,
     csvCell: csvCell,
     normalize: normalize,
     normalizeIsbn: normalizeIsbn,

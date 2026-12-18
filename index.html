@@ -139,8 +139,14 @@
         <button type="button" data-close class="w-11 h-11 flex items-center justify-center rounded-xl hover:bg-parchment-200 text-slate-600 text-lg" aria-label="סגירה">✕</button>
       </div>
       <label class="block"><span class="lbl">שם הספר *</span><input name="title" class="field" maxlength="300" /></label>
-      <label class="block"><span class="lbl">שם הסופר/ת *</span><input name="author" class="field" maxlength="300" /></label>
-      <label class="block"><span class="lbl">מיקום בבית *</span><select name="location" class="field"></select></label>
+      <div class="relative">
+        <label class="block"><span class="lbl">שם הסופר/ת *</span><input name="author" class="field" maxlength="300" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="authorSuggest" /></label>
+        <ul id="authorSuggest" role="listbox" aria-label="סופרים קיימים" class="hidden absolute inset-x-0 top-full mt-1 z-20 max-h-56 overflow-y-auto bg-white border border-[#94805A] rounded-xl shadow-lg p-1"></ul>
+      </div>
+      <div>
+        <label class="block"><span class="lbl">מיקום בבית *</span><select name="location" class="field"></select></label>
+        <p id="locationHint" class="hidden text-sm text-slate-600 mt-1"></p>
+      </div>
       <label class="block"><span class="lbl">סוג ספר / ז׳אנר</span><select name="genre" class="field"></select></label>
       <div class="flex gap-2.5">
         <label class="block flex-[2] min-w-0"><span class="lbl">סדרה</span><input name="series" class="field" maxlength="300" /></label>

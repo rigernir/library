@@ -555,6 +555,9 @@
     formSession++;
     editing = book ? { id: book.id, v: book.v, base: book } : { id: crypto.randomUUID() };
     form.reset();
+    closeSuggest();
+    locationTouched = false;
+    $('locationHint').classList.add('hidden');
     $('bookDialogTitle').textContent = book ? 'עריכת ספר' : 'הוספת ספר חדש';
     ['title', 'author', 'series', 'volume', 'isbn'].forEach(function (k) { form.elements[k].value = src[k] || ''; });
     fillSelect(form.elements.location, state.locations, book ? book.location : '', 'בחרו מיקום...', true);
@@ -652,6 +655,85 @@
       return p[k].replace(/\s+/g, ' ').trim() === (editing.base[k] || '');
     });
   }
+
+  // ---------- author suggestions ----------
+
+  var authorInput = form.elements.author, suggestBox = $('authorSuggest');
+  var suggestItems = [], suggestIdx = -1;
+  var locationTouched = false; // the user chose a location by hand: stop choosing it for them
+
+  function closeSuggest() {
+    suggestItems = [];
+    suggestIdx = -1;
+    suggestBox.classList.add('hidden');
+    suggestBox.innerHTML = '';
+    authorInput.setAttribute('aria-expanded', 'false');
+    authorInput.removeAttribute('aria-activedescendant');
+  }
+
+  function renderSuggest() {
+    suggestBox.innerHTML = suggestItems.map(function (it, i) {
+      return '<li role="option" id="authorOpt' + i + '" data-i="' + i + '" aria-selected="' + (i === suggestIdx) + '" class="min-h-[44px] px-3 py-2 flex items-center justify-between gap-3 rounded-lg cursor-pointer text-base ' +
+        (i === suggestIdx ? 'bg-parchment-200' : 'hover:bg-parchment-100') + '"><span class="min-w-0 break-words font-medium">' + esc(it.author) +
+        '</span><span class="text-sm text-slate-600 shrink-0">' + it.count + (it.count === 1 ? ' ספר' : ' ספרים') + '</span></li>';
+    }).join('');
+    suggestBox.classList.toggle('hidden', !suggestItems.length);
+    authorInput.setAttribute('aria-expanded', String(suggestItems.length > 0));
+    if (suggestIdx >= 0) authorInput.setAttribute('aria-activedescendant', 'authorOpt' + suggestIdx);
+    else authorInput.removeAttribute('aria-activedescendant');
+  }
+
+  /** Only when adding a book, and never over a location the user picked. */
+  function autoLocation(location) {
+    if (!editing || editing.base || locationTouched) return;
+    if (!location || state.locations.indexOf(location) === -1) return;
+    form.elements.location.value = location;
+    $('locationHint').textContent = 'המיקום נבחר לפי שאר הספרים של הסופר/ת. אפשר לשנות.';
+    $('locationHint').classList.remove('hidden');
+  }
+
+  function pickAuthor(i) {
+    var it = suggestItems[i];
+    if (!it) return;
+    authorInput.value = it.author;
+    closeSuggest();
+    autoLocation(it.location);
+  }
+
+  authorInput.addEventListener('input', function () {
+    suggestItems = Logic.suggestAuthors(state.books, authorInput.value, 6);
+    suggestIdx = -1;
+    renderSuggest();
+  });
+  authorInput.addEventListener('keydown', function (e) {
+    var open = suggestItems.length > 0;
+    if (e.key === 'Escape' && open) {
+      e.preventDefault(); // closes the list, not the whole dialog
+      closeSuggest();
+    } else if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      suggestIdx = (suggestIdx + (e.key === 'ArrowDown' ? 1 : -1) + suggestItems.length) % suggestItems.length;
+      renderSuggest();
+    } else if (open && e.key === 'Enter' && suggestIdx >= 0) {
+      e.preventDefault(); // picks the suggestion, does not submit the form
+      pickAuthor(suggestIdx);
+    }
+  });
+  authorInput.addEventListener('blur', function () {
+    closeSuggest();
+    // Typed a full name that is already in the library: same help as picking it.
+    autoLocation(Logic.authorLocation(state.books, authorInput.value));
+  });
+  // mousedown keeps the focus in the field; the choice is made on click.
+  suggestBox.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  suggestBox.addEventListener('click', function (e) {
+    var li = e.target.closest('[data-i]');
+    if (li) pickAuthor(Number(li.dataset.i));
+  });
+  form.elements.location.addEventListener('change', function () {
+    locationTouched = true;
+    $('locationHint').classList.add('hidden');
+  });
 
   /** A background edit failed: bring the form back with what the user had entered. */
   function reopenFailedEdit(base, p, e) {
