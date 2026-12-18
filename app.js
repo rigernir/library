@@ -3,7 +3,6 @@
 
   var $ = function (id) { return document.getElementById(id); };
   var PAGE_SIZE = 120;
-  var NEW_VALUE = '__new__';
   var LENT = '__lent__';
 
   // Colors are assigned by position in the settings lists, so any number of values works.
@@ -351,10 +350,10 @@
     var lent = state.books.filter(function (b) { return b.lentTo; }).length;
     var card = function (value, label, count, color) {
       var active = value === LENT ? state.lentOnly : value === null ? !state.location && !state.lentOnly : state.location === value;
-      return '<button data-location="' + esc(value || '') + '" class="text-right rounded-2xl p-3 shadow-sm transition hover:shadow border-2 ' +
+      return '<button data-location="' + esc(value || '') + '" class="text-right rounded-2xl px-3.5 py-2.5 min-h-[52px] flex items-center justify-between gap-2 shadow-sm transition hover:shadow border-2 ' +
         (value === null ? 'bg-white ' : color + ' ') + (active ? '!border-library-900' : value === null ? 'border-parchment-300' : '') + '">' +
-        '<div class="text-xs font-medium">' + esc(label) + '</div>' +
-        '<div class="text-2xl font-extrabold mt-0.5">' + count + '</div></button>';
+        '<span class="text-sm font-medium break-words min-w-0">' + esc(label) + '</span>' +
+        '<span class="text-xl font-extrabold">' + count + '</span></button>';
     };
     $('stats').innerHTML = card(null, 'סה״כ ספרים', state.books.length) +
       state.locations.map(function (l) { return card(l, l, counts[l] || 0, colorOf('locations', l)); }).join('') +
@@ -362,7 +361,7 @@
   }
 
   function chip(attr, value, label, active) {
-    return '<button ' + attr + '="' + esc(value) + '" class="shrink-0 px-3.5 py-1.5 rounded-xl text-sm font-medium border transition ' +
+    return '<button ' + attr + '="' + esc(value) + '" class="shrink-0 min-h-[44px] px-4 rounded-xl text-sm font-medium border transition ' +
       (active ? 'bg-library-900 text-white border-library-900' : 'bg-parchment-50 text-slate-700 border-parchment-300') + '">' + esc(label) + '</button>';
   }
 
@@ -404,29 +403,31 @@
       var parts = [];
       if (b.series) parts.push('סדרה: ' + esc(b.series));
       if (b.volume) parts.push('כרך ' + esc(b.volume));
-      series = '<p class="text-xs text-library-gold font-bold mt-1">' + parts.join(', ') + '</p>';
+      series = '<p class="text-sm text-series font-bold mt-1.5">' + parts.join(', ') + '</p>';
     }
     var lent = b.lentTo
-      ? '<p class="mt-2 inline-block px-2.5 py-1 rounded-lg bg-orange-100 text-orange-900 text-xs font-bold">📤 מושאל ל-' + esc(b.lentTo) + ' מאז ' + esc(formatDate(b.lentDate)) + '</p>'
+      ? '<p class="mt-2.5 inline-block px-3 py-1.5 rounded-lg bg-orange-100 text-orange-900 text-sm font-bold">📤 מושאל ל-' + esc(b.lentTo) + ' מאז ' + esc(formatDate(b.lentDate)) + '</p>'
       : '';
-    var btn = 'py-2 px-3 rounded-xl text-xs font-bold border transition ';
+    var btn = 'min-h-[44px] px-3.5 rounded-xl text-sm font-bold border transition inline-flex items-center justify-center ';
+    var icon = 'min-w-[44px] px-0 ';
+    var svg = function (d) { return '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="' + d + '"/></svg>'; };
     var actions = '<button data-act="share" class="' + btn + 'flex-1 bg-emerald-50 text-emerald-800 border-emerald-200">שתף בווצאפ</button>';
     if (state.user && state.user.isEditor && saving[b.id]) {
-      actions += '<span class="py-2 px-3 text-xs font-bold text-slate-500">שומר...</span>';
+      actions += '<span class="min-h-[44px] inline-flex items-center px-3 text-sm font-bold text-slate-600">שומר...</span>';
     } else if (state.user && state.user.isEditor) {
       actions += (b.lentTo
         ? '<button data-act="return" class="' + btn + 'bg-orange-50 text-orange-900 border-orange-200">הוחזר</button>'
         : '<button data-act="lend" class="' + btn + 'bg-parchment-100 text-slate-700 border-parchment-300">השאל</button>') +
-        '<button data-act="edit" title="עריכה" aria-label="עריכה" class="' + btn + 'bg-parchment-100 border-parchment-300">✏️</button>' +
-        '<button data-act="delete" title="מחיקה" aria-label="מחיקה" class="' + btn + 'bg-red-50 border-red-200">🗑️</button>';
+        '<button data-act="edit" title="עריכה" aria-label="עריכה" class="' + btn + icon + 'bg-parchment-100 text-slate-700 border-parchment-300">' + svg('M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z') + '</button>' +
+        '<button data-act="delete" title="מחיקה" aria-label="מחיקה" class="' + btn + icon + 'bg-red-50 text-red-800 border-red-200">' + svg('M3 6h18M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2m2 0l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6m5 5v6m4-6v6') + '</button>';
     }
     return '<article data-id="' + esc(b.id) + '" class="bg-white border border-parchment-300 hover:border-library-gold/60 rounded-2xl p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between gap-3">' +
       '<div><div class="flex items-start justify-between gap-2 mb-1.5">' +
-      '<span class="px-2.5 py-0.5 rounded-lg text-xs font-bold border ' + colorOf('locations', b.location) + '">📍 ' + esc(b.location) + '</span>' +
-      (b.genre ? '<span class="px-2.5 py-0.5 rounded-lg text-xs font-semibold ' + colorOf('genres', b.genre) + '">' + esc(b.genre) + '</span>' : '') +
+      '<span class="px-2.5 py-1 rounded-lg text-sm font-bold border ' + colorOf('locations', b.location) + '">📍 ' + esc(b.location) + '</span>' +
+      (b.genre ? '<span class="px-2.5 py-1 rounded-lg text-sm font-semibold ' + colorOf('genres', b.genre) + '">' + esc(b.genre) + '</span>' : '') +
       '</div><h3 class="text-lg font-extrabold text-library-900 leading-snug mt-2 break-words">' + esc(b.title) + '</h3>' +
-      '<p class="text-sm font-medium text-slate-600 mt-0.5">✍️ ' + esc(b.author) + '</p>' + series + lent +
-      '</div><div class="pt-3 border-t border-parchment-200 flex items-center gap-2">' + actions + '</div></article>';
+      '<p class="text-base font-medium text-slate-600 mt-1">✍️ ' + esc(b.author) + '</p>' + series + lent +
+      '</div><div class="pt-3 border-t border-parchment-200 flex flex-wrap items-center gap-2">' + actions + '</div></article>';
   }
 
   /** The whole-library matches for the current search. Filters never affect this. */
@@ -456,7 +457,7 @@
     state.rendered = Math.min(PAGE_SIZE, state.visible.length);
     grid.innerHTML = state.visible.length
       ? state.visible.slice(0, state.rendered).map(cardHtml).join('')
-      : '<div class="col-span-full bg-white border border-parchment-300 rounded-2xl p-8 text-center space-y-2"><div class="text-4xl">📚</div><div class="text-lg font-bold text-library-900">אין ספרים להצגה</div></div>';
+      : '<div class="col-span-full bg-white border border-parchment-300 rounded-2xl p-8 text-center space-y-2"><div class="text-4xl">📚</div><div class="text-lg font-bold text-library-900">אין ספרים להצגה</div>' + (state.books.length ? '<div class="text-base text-slate-600">נסו לשנות את החיפוש או לאפס את הסינונים</div>' : '') + '</div>';
   }
 
   function renderMore() {
@@ -467,18 +468,20 @@
   }
 
   function bannerHtml(tone, icon, title, text, buttons) {
+    // The answer (found / not found) is the headline; sharing is a secondary, outlined action.
     var tones = {
-      green: 'bg-emerald-50 border-emerald-500 text-emerald-950',
-      amber: 'bg-amber-50 border-amber-500 text-amber-950',
-      gray: 'bg-white border-slate-300 text-slate-800',
+      green: { box: 'bg-emerald-50 border-emerald-600 text-emerald-950', share: 'bg-white border-emerald-700 text-emerald-900' },
+      amber: { box: 'bg-amber-50 border-amber-600 text-amber-950', share: 'bg-white border-amber-700 text-amber-900' },
+      gray: { box: 'bg-white border-slate-400 text-slate-900', share: 'bg-white border-slate-500 text-slate-800' },
     };
-    return '<div class="mt-4 rounded-2xl p-4 border-2 ' + tones[tone] + ' flex flex-col lg:flex-row lg:items-center justify-between gap-3">' +
-      '<div class="flex items-start gap-3 min-w-0"><span class="text-2xl leading-none">' + icon + '</span><div class="min-w-0">' +
-      '<div class="font-extrabold text-base sm:text-lg">' + esc(title) + '</div>' +
-      (text ? '<div class="text-xs sm:text-sm break-words">' + esc(text) + '</div>' : '') + '</div></div>' +
+    var t = tones[tone];
+    return '<div class="mt-4 rounded-2xl p-4 border-2 ' + t.box + ' flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">' +
+      '<div class="flex items-center gap-3 min-w-0"><span class="text-4xl leading-none shrink-0" aria-hidden="true">' + icon + '</span><div class="min-w-0">' +
+      '<div class="font-extrabold text-xl sm:text-2xl leading-snug">' + esc(title) + '</div>' +
+      (text ? '<div class="text-base break-words mt-0.5">' + esc(text) + '</div>' : '') + '</div></div>' +
       (buttons.length ? '<div class="flex flex-wrap gap-2">' + buttons.map(function (b) {
-        return '<button type="button" data-banner="' + b[0] + '" class="flex-1 px-4 py-2.5 rounded-xl text-white font-bold text-sm ' +
-          (b[0] === 'add' ? 'bg-library-900' : 'bg-emerald-600') + '">' + esc(b[1]) + '</button>';
+        return '<button type="button" data-banner="' + b[0] + '" class="flex-1 min-h-[48px] px-4 rounded-xl font-bold text-base ' +
+          (b[0] === 'add' ? 'bg-library-900 text-white border-2 border-library-900' : 'border-2 ' + t.share) + '">' + esc(b[1]) + '</button>';
       }).join('') + '</div>' : '') + '</div>';
   }
 
@@ -539,12 +542,11 @@
   var FORM_FIELDS = { title: 'שם הספר', author: 'סופר/ת', location: 'מיקום', genre: 'ז׳אנר', series: 'סדרה', volume: 'כרך', isbn: 'ISBN' };
 
   // A value that is no longer in the list is not offered: the server would reject it.
-  function fillSelect(select, values, value, placeholder) {
-    var list = values.slice();
-    if (list.indexOf(value) === -1) value = '';
-    select.innerHTML = '<option value="">' + esc(placeholder) + '</option>' +
-      list.map(function (v) { return '<option value="' + esc(v) + '">' + esc(v) + '</option>'; }).join('') +
-      '<option value="' + NEW_VALUE + '">+ חדש</option>';
+  function fillSelect(select, values, value, placeholder, required) {
+    if (values.indexOf(value) === -1) value = '';
+    // A required field's prompt is not a choice: it shows in the closed field but is left out of the picker.
+    select.innerHTML = '<option value=""' + (required ? ' disabled hidden' : '') + '>' + esc(placeholder) + '</option>' +
+      values.map(function (v) { return '<option value="' + esc(v) + '">' + esc(v) + '</option>'; }).join('');
     select.value = value || '';
   }
 
@@ -555,10 +557,8 @@
     form.reset();
     $('bookDialogTitle').textContent = book ? 'עריכת ספר' : 'הוספת ספר חדש';
     ['title', 'author', 'series', 'volume', 'isbn'].forEach(function (k) { form.elements[k].value = src[k] || ''; });
-    fillSelect(form.elements.location, state.locations, book ? book.location : '', 'בחרו מיקום...');
+    fillSelect(form.elements.location, state.locations, book ? book.location : '', 'בחרו מיקום...', true);
     fillSelect(form.elements.genre, state.genres, book ? book.genre : '', 'ללא ז׳אנר');
-    $('newLocationWrap').classList.add('hidden');
-    $('newGenreWrap').classList.add('hidden');
     $('bookFormError').classList.add('hidden');
     if (book) {
       var gone = [['location', 'locations'], ['genre', 'genres']].filter(function (k) {
@@ -585,14 +585,14 @@
     if (!cur) return 'מישהו אחר מחק את הספר בינתיים. אם צריך, אפשר לשחזר אותו מסל המחזור.';
     var base = editing.base, mine = formPayload(), lines = [];
     Object.keys(FORM_FIELDS).forEach(function (k) {
-      var theirs = cur[k], isNew = (k === 'location' && mine.newLocation) || (k === 'genre' && mine.newGenre);
+      var theirs = cur[k];
       if (theirs === base[k]) return;
-      if (!isNew && mine[k] === base[k]) {
-        if (k === 'location') fillSelect(form.elements.location, state.locations, theirs, 'בחרו מיקום...');
+      if (mine[k] === base[k]) {
+        if (k === 'location') fillSelect(form.elements.location, state.locations, theirs, 'בחרו מיקום...', true);
         else if (k === 'genre') fillSelect(form.elements.genre, state.genres, theirs, 'ללא ז׳אנר');
         else form.elements[k].value = theirs;
         lines.push('• ' + FORM_FIELDS[k] + ': עודכן ל"' + theirs + '"');
-      } else if (isNew || mine[k] !== theirs) {
+      } else if (mine[k] !== theirs) {
         lines.push('• ' + FORM_FIELDS[k] + ': בספרייה עכשיו "' + theirs + '", אצלך "' + mine[k] + '"');
       }
     });
@@ -608,10 +608,8 @@
     var p = { id: editing.id };
     if (editing.v) p.v = editing.v;
     ['title', 'author', 'series', 'volume', 'isbn'].forEach(function (k) { p[k] = el[k].value; });
-    p.newLocation = el.location.value === NEW_VALUE;
-    p.location = p.newLocation ? el.newLocationName.value : el.location.value;
-    p.newGenre = el.genre.value === NEW_VALUE;
-    p.genre = p.newGenre ? el.newGenreName.value : el.genre.value;
+    p.location = el.location.value;
+    p.genre = el.genre.value;
     return p;
   }
 
@@ -660,12 +658,7 @@
     if (document.querySelector('dialog[open]')) return false;
     openBookForm(base);
     ['title', 'author', 'series', 'volume', 'isbn'].forEach(function (k) { form.elements[k].value = p[k]; });
-    [['location', 'locations', 'newLocation'], ['genre', 'genres', 'newGenre']].forEach(function (k) {
-      var isNew = p[k[2]] && state[k[1]].indexOf(p[k[0]]) === -1;
-      form.elements[k[0]].value = isNew ? NEW_VALUE : p[k[0]];
-      $(k[2] + 'Wrap').classList.toggle('hidden', !isNew);
-      if (isNew) form.elements[k[2] + 'Name'].value = p[k[0]];
-    });
+    ['location', 'genre'].forEach(function (k) { form.elements[k].value = p[k]; });
     showFormError(e.code === 'CONFLICT' || e.code === 'NOT_FOUND' ? rebaseForm() : 'השינוי לא נשמר. ' + errorText(e));
     return true;
   }
@@ -675,7 +668,7 @@
     var p = formPayload();
     var err = $('bookFormError');
     err.classList.add('hidden');
-    var missing = !p.title.trim() ? 'title' : !p.author.trim() ? 'author' : !p.location.trim() ? 'location' : p.newGenre && !p.genre.trim() ? 'genre' : null;
+    var missing = !p.title.trim() ? 'title' : !p.author.trim() ? 'author' : !p.location.trim() ? 'location' : null;
     if (missing) {
       err.textContent = errorText({ code: 'VALIDATION', details: { reason: 'required', field: missing } });
       err.classList.remove('hidden');
@@ -704,13 +697,6 @@
     } finally {
       btn.disabled = false;
     }
-  });
-
-  form.elements.location.addEventListener('change', function () {
-    $('newLocationWrap').classList.toggle('hidden', this.value !== NEW_VALUE);
-  });
-  form.elements.genre.addEventListener('change', function () {
-    $('newGenreWrap').classList.toggle('hidden', this.value !== NEW_VALUE);
   });
 
   $('formScanBtn').addEventListener('click', async function () {
@@ -820,17 +806,17 @@
       return;
     }
     if (!list.length) {
-      body.innerHTML = '<p class="text-sm text-slate-500 text-center py-6">סל המחזור ריק</p>';
+      body.innerHTML = '<p class="text-sm text-slate-600 text-center py-6">סל המחזור ריק</p>';
       return;
     }
     list.sort(function (a, b) { return String(b.deletedAt).localeCompare(String(a.deletedAt)); });
     body.innerHTML = '<ul class="space-y-2">' + list.map(function (b) {
       return '<li class="bg-white border border-parchment-300 rounded-2xl p-3" data-id="' + esc(b.id) + '">' +
-        '<div class="font-bold">' + esc(b.title) + '</div>' +
-        '<div class="text-xs text-slate-600">' + esc(b.author) + ' · ' + esc(b.location) + '</div>' +
-        '<div class="text-xs text-slate-500 mt-1">נמחק ע״י ' + esc(b.deletedBy) + ' ב-' + esc(formatDateTime(b.deletedAt)) + '</div>' +
-        '<div class="flex gap-2 mt-2"><button data-bin="restore" class="btn-secondary text-xs flex-1">שחזור</button>' +
-        '<button data-bin="purge" class="btn-primary danger text-xs flex-1">מחיקה לצמיתות</button></div></li>';
+        '<div class="font-bold text-base break-words">' + esc(b.title) + '</div>' +
+        '<div class="text-sm text-slate-600">' + esc(b.author) + ' · ' + esc(b.location) + '</div>' +
+        '<div class="text-sm text-slate-600 mt-1">נמחק ע״י ' + esc(b.deletedBy) + ' ב-' + esc(formatDateTime(b.deletedAt)) + '</div>' +
+        '<div class="flex gap-3 mt-3"><button data-bin="restore" class="btn-secondary text-sm flex-1">שחזור</button>' +
+        '<button data-bin="purge" class="btn-primary danger text-sm flex-1">מחיקה לצמיתות</button></div></li>';
     }).join('') + '</ul>';
     body.onclick = async function (ev) {
       var btn = ev.target.closest('[data-bin]');
@@ -893,9 +879,9 @@
       var list = await authed('getLog');
       body.innerHTML = list.length
         ? '<ul class="divide-y divide-parchment-200">' + list.map(function (e) {
-          return '<li class="py-2.5 text-sm">' + esc(logSentence(e)) + '<div class="text-xs text-slate-500">ב-' + esc(formatDateTime(e.time)) + '</div></li>';
+          return '<li class="py-3 text-base">' + esc(logSentence(e)) + '<div class="text-sm text-slate-600">ב-' + esc(formatDateTime(e.time)) + '</div></li>';
         }).join('') + '</ul>'
-        : '<p class="text-sm text-slate-500 text-center py-6">עדיין אין שינויים</p>';
+        : '<p class="text-sm text-slate-600 text-center py-6">עדיין אין שינויים</p>';
     } catch (e) {
       body.innerHTML = '<p class="text-sm text-red-700 font-bold">' + esc(errorText(e)) + '</p>';
     }
@@ -909,22 +895,22 @@
         var inner;
         if (mode && mode.kind === kind && mode.value === v && mode.type === 'rename') {
           inner = '<input class="field" data-input value="' + esc(v) + '" maxlength="100" aria-label="שם חדש" />' +
-            '<div class="flex gap-2 mt-2"><button data-do="rename" class="btn-primary text-xs flex-1">שמור</button><button data-do="cancel" class="btn-secondary text-xs flex-1">ביטול</button></div>';
+            '<div class="flex gap-2 mt-2"><button data-do="rename" class="btn-primary text-sm flex-1">שמור</button><button data-do="cancel" class="btn-secondary text-sm flex-1">ביטול</button></div>';
         } else if (mode && mode.kind === kind && mode.value === v && mode.type === 'move') {
           var others = state[key].filter(function (x) { return x !== v; });
-          inner = '<p class="text-sm">"' + esc(v) + '" נמצא בשימוש ב-' + count + ' ספרים. ' +
+          inner = '<p class="text-base">"' + esc(v) + '" נמצא בשימוש ב-' + count + ' ספרים. ' +
             (others.length ? 'בחרו לאן להעביר אותם ואז הוא יוסר:' : 'צריך להוסיף ערך אחר לפני שאפשר להסיר אותו.') + '</p>' +
             (others.length ? '<select class="field mt-2" data-input><option value="">בחרו...</option>' + others.map(function (x) { return '<option>' + esc(x) + '</option>'; }).join('') + '</select>' : '') +
-            '<div class="flex gap-2 mt-2">' + (others.length ? '<button data-do="move" class="btn-primary danger text-xs flex-1">העבר והסר</button>' : '') + '<button data-do="cancel" class="btn-secondary text-xs flex-1">ביטול</button></div>';
+            '<div class="flex gap-2 mt-2">' + (others.length ? '<button data-do="move" class="btn-primary danger text-sm flex-1">העבר והסר</button>' : '') + '<button data-do="cancel" class="btn-secondary text-sm flex-1">ביטול</button></div>';
         } else {
-          inner = '<div class="flex items-center gap-2"><span class="px-2.5 py-1 rounded-lg text-sm font-bold border ' + colorOf(key, v) + '">' + esc(v) + '</span>' +
-            '<span class="text-xs text-slate-500 flex-1">' + count + ' ספרים</span>' +
-            '<button data-do="edit" class="btn-secondary text-xs !py-2">שינוי שם</button>' +
-            '<button data-do="remove" class="btn-secondary text-xs !py-2">הסרה</button></div>';
+          inner = '<div class="flex flex-wrap items-center gap-x-3 gap-y-2"><span class="px-2.5 py-1 rounded-lg text-sm font-bold border ' + colorOf(key, v) + '">' + esc(v) + '</span>' +
+            '<span class="text-sm text-slate-600 flex-1">' + count + ' ספרים</span>' +
+            '<div class="flex gap-2 w-full sm:w-auto"><button data-do="edit" class="btn-secondary text-sm flex-1 sm:flex-none">שינוי שם</button>' +
+            '<button data-do="remove" class="btn-secondary text-sm flex-1 sm:flex-none !text-red-800">הסרה</button></div></div>';
         }
-        return '<li class="bg-white border border-parchment-300 rounded-2xl p-2.5" data-kind="' + kind + '" data-value="' + esc(v) + '">' + inner + '</li>';
+        return '<li class="bg-white border border-parchment-300 rounded-2xl p-3" data-kind="' + kind + '" data-value="' + esc(v) + '">' + inner + '</li>';
       }).join('');
-      return '<h3 class="font-extrabold mt-4 mb-2">' + title + '</h3><ul class="space-y-2">' + rows + '</ul>' +
+      return '<h3 class="text-lg font-extrabold mt-5 mb-2">' + title + '</h3><ul class="space-y-2">' + rows + '</ul>' +
         '<div class="flex gap-2 mt-2" data-kind="' + kind + '"><input class="field min-w-0" data-input placeholder="הוספת ערך חדש..." maxlength="100" /><button data-do="add" class="btn-primary text-sm shrink-0">הוסף</button></div>';
     };
     $('panelBody').innerHTML = section('location', 'מיקומים', 'locations') + section('genre', 'ז׳אנרים', 'genres');
@@ -1110,6 +1096,21 @@
     var btn = ev.target.closest('[data-close]');
     if (btn) btn.closest('dialog').close();
   });
+  // Header menu: closes on outside click, Escape, or after choosing an item.
+  var menuBtn = $('menuBtn'), menuPanel = $('menuPanel');
+  function setMenu(open) {
+    menuPanel.classList.toggle('hidden', !open);
+    menuBtn.setAttribute('aria-expanded', String(open));
+  }
+  menuBtn.addEventListener('click', function () { setMenu(menuPanel.classList.contains('hidden')); });
+  menuPanel.addEventListener('click', function (e) { if (e.target.closest('button')) setMenu(false); });
+  document.addEventListener('click', function (e) {
+    if (!menuPanel.classList.contains('hidden') && !menuPanel.contains(e.target) && !menuBtn.contains(e.target)) setMenu(false);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !menuPanel.classList.contains('hidden')) { setMenu(false); menuBtn.focus(); }
+  });
+
   $('addBtn').addEventListener('click', function () { openBookForm(null); });
   $('binBtn').addEventListener('click', openBin);
   $('logBtn').addEventListener('click', openLog);

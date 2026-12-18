@@ -30,12 +30,12 @@ dialog.sheet::backdrop { background: rgb(15 23 42 / 0.6); }
 .lbl { display: block; font-size: .875rem; font-weight: 700; color: #334155; margin-bottom: .25rem; }
 /* 16px minimum, otherwise iOS Safari zooms the page on focus */
 .field {
-  width: 100%; background: #fff; border: 1px solid #DECDB3; border-radius: .75rem;
+  width: 100%; background: #fff; border: 1px solid #94805A; border-radius: .75rem;
   padding: .625rem .875rem; font-size: 16px; outline: none; min-height: 46px;
 }
 .field:focus { border-color: #1E293B; }
 .btn-primary, .btn-secondary {
-  padding: .75rem 1rem; border-radius: .75rem; font-weight: 700; transition: background .15s;
+  min-height: 44px; padding: .75rem 1rem; border-radius: .75rem; font-weight: 700; transition: background .15s;
 }
 .btn-primary { background: #8B3A3A; color: #fff; }
 .btn-primary:hover { background: #702C2C; }
@@ -59,3 +59,18 @@ button:disabled { opacity: .5; cursor: default; }
 }
 .toast.error { background: #991b1b; }
 .toast.hidden { display: none; }
+
+/* Darker gold than library-gold (#B47B38, 3.6:1): the series line is small text and must reach 4.5:1 on white */
+.text-series { color: #7A4F17; }
+
+/* Header menu (refresh, export, and the editor's bin / log / lists). Rows are 48px tall. */
+.menu-item {
+  display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 48px;
+  padding: .5rem .75rem; border-radius: .75rem; text-align: right;
+  font-size: 1rem; font-weight: 500; color: #1E293B;
+}
+.menu-item:hover { background: #F7F2E8; }
+
+/* Visible keyboard focus everywhere: a dark ring with a white gap, white on the dark header. */
+:focus-visible { outline: 3px solid #1E293B !important; outline-offset: 2px; box-shadow: 0 0 0 2px #fff; }
+header :focus-visible { outline-color: #fff !important; box-shadow: 0 0 0 2px #1E293B; }
