@@ -116,6 +116,11 @@
         מציג <span id="visibleCount" class="font-bold text-library-900">0</span> ספרים
         <button id="resetBtn" class="hidden mr-1 min-h-[44px] px-2 text-sm font-bold text-library-accent underline">אפס סינונים</button>
       </div>
+      <!-- Editors only: books they have not marked as read yet. Hidden while there are none. -->
+      <div id="newBar" class="editor-only hidden flex flex-wrap items-center gap-2">
+        <button id="newToggle" type="button" aria-pressed="false" class="min-h-[44px] px-4 rounded-xl border text-sm font-bold transition bg-white border-parchment-300 text-library-900 shadow-sm">רק חדשים (<span id="newCount">0</span>)</button>
+        <button id="markAllBtn" type="button" class="btn-secondary text-sm">סמן הכול כנקרא</button>
+      </div>
     </section>
 
     <div id="loading" class="text-center py-10 space-y-3">

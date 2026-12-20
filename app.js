@@ -28,6 +28,7 @@
     query: '', location: null, genre: null, lentOnly: false, sort: 'title',
     scanResult: null, // { isbn, book: {title, author} | null, state: 'looking' | 'done' }
     user: null, visible: [], rendered: 0, loaded: false,
+    unread: {}, newOnly: false, // editors only: ids of books this editor has not marked as read
   };
 
   function esc(v) {
@@ -127,6 +128,10 @@
     notice.textContent = user && !user.isEditor
       ? 'שלום ' + user.name + '! התחברת עם ' + user.email + '. לחשבון הזה יש הרשאת צפייה בלבד. אם צריך גם לערוך, בקשו מבעל הספרייה להוסיף אתכם לרשימת העורכים.'
       : '';
+    state.unread = {};
+    if (user && user.isEditor) loadReadMarks();
+    else state.newOnly = false;
+    renderNewBar();
     renderGrid();
     renderBanner();
   }
@@ -278,8 +283,21 @@
 
   var dataVersion = 0;
 
+  var knownIds = null;
+
   function applySnapshot(snap) {
     dataVersion++;
+    // A book that was not in the previous snapshot is new for this editor until the server says otherwise.
+    var ids = {};
+    snap.books.forEach(function (b) { ids[b.id] = true; });
+    if (knownIds && state.user && state.user.isEditor) {
+      var fresh = false;
+      Object.keys(ids).forEach(function (id) {
+        if (!knownIds[id] && !state.unread[id] && !readPending[id]) { state.unread[id] = true; fresh = true; }
+      });
+      if (fresh) scheduleReadMarks();
+    }
+    knownIds = ids;
     confirmed = snap;
     state.loaded = true;
     show();
@@ -322,7 +340,10 @@
       var snap = await api.load();
       // A write finished while this read was in flight: its snapshot is newer.
       if (v === dataVersion) applySnapshot(snap);
-      if (quiet === 'manual') toast('הרשימה עודכנה');
+      if (quiet === 'manual') {
+        toast('הרשימה עודכנה');
+        loadReadMarks(); // marks made on another device
+      }
     } catch (e) {
       if (state.loaded) toast(errorText(e), true);
       else {
@@ -341,6 +362,7 @@
     renderStats();
     renderChips();
     renderBanner();
+    renderNewBar();
     renderGrid();
   }
 
@@ -411,7 +433,12 @@
     var btn = 'min-h-[44px] px-3.5 rounded-xl text-sm font-bold border transition inline-flex items-center justify-center ';
     var icon = 'min-w-[44px] px-0 ';
     var svg = function (d) { return '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="' + d + '"/></svg>'; };
-    var actions = '<button data-act="share" class="' + btn + 'flex-1 bg-emerald-50 text-emerald-800 border-emerald-200">שתף בווצאפ</button>';
+    var isNew = !!(state.user && state.user.isEditor && state.unread[b.id]);
+    // Its own full-width row: next to the other buttons it squeezes them on a phone.
+    var actions = isNew && !saving[b.id]
+      ? '<button data-act="read" class="' + btn + 'w-full bg-library-900 text-white border-library-900">' + svg('M5 13l4 4L19 7') + '<span class="mr-1.5">קראתי</span></button>'
+      : '';
+    actions += '<button data-act="share" class="' + btn + 'flex-1 bg-emerald-50 text-emerald-800 border-emerald-200">שתף בווצאפ</button>';
     if (state.user && state.user.isEditor && saving[b.id]) {
       actions += '<span class="min-h-[44px] inline-flex items-center px-3 text-sm font-bold text-slate-600">שומר...</span>';
     } else if (state.user && state.user.isEditor) {
@@ -425,7 +452,8 @@
       '<div><div class="flex items-start justify-between gap-2 mb-1.5">' +
       '<span class="px-2.5 py-1 rounded-lg text-sm font-bold border ' + colorOf('locations', b.location) + '">📍 ' + esc(b.location) + '</span>' +
       (b.genre ? '<span class="px-2.5 py-1 rounded-lg text-sm font-semibold ' + colorOf('genres', b.genre) + '">' + esc(b.genre) + '</span>' : '') +
-      '</div><h3 class="text-lg font-extrabold text-library-900 leading-snug mt-2 break-words">' + esc(b.title) + '</h3>' +
+      '</div><h3 class="text-lg font-extrabold text-library-900 leading-snug mt-2 break-words">' +
+      (isNew ? '<span class="inline-block align-middle ml-2 px-2 py-0.5 rounded-md bg-[#7A4F17] text-white text-sm font-bold">חדש</span>' : '') + esc(b.title) + '</h3>' +
       '<p class="text-base font-medium text-slate-600 mt-1">✍️ ' + esc(b.author) + '</p>' + series + lent +
       '</div><div class="pt-3 border-t border-parchment-200 flex flex-wrap items-center gap-2">' + actions + '</div></article>';
   }
@@ -448,11 +476,12 @@
     if (!state.loaded) return;
     var list = searchMatches().filter(function (b) {
       return (!state.location || b.location === state.location) &&
-        (!state.genre || b.genre === state.genre) && (!state.lentOnly || b.lentTo);
+        (!state.genre || b.genre === state.genre) && (!state.lentOnly || b.lentTo) &&
+        (!state.newOnly || state.unread[b.id]);
     });
     state.visible = Logic.sortBooks(list, state.sort);
     $('visibleCount').textContent = state.visible.length;
-    $('resetBtn').classList.toggle('hidden', !(state.query || state.scanResult || state.location || state.genre || state.lentOnly));
+    $('resetBtn').classList.toggle('hidden', !(state.query || state.scanResult || state.location || state.genre || state.lentOnly || state.newOnly));
     var grid = $('grid');
     state.rendered = Math.min(PAGE_SIZE, state.visible.length);
     grid.innerHTML = state.visible.length
@@ -853,6 +882,7 @@
     }
     if (act === 'edit') return openBookForm(book);
     if (act === 'lend') return openLendForm(book);
+    if (act === 'read') return markRead([book.id]);
     if (pending[book.id] || saving[book.id]) return;
     if (act === 'delete' && !(await confirmBox('מחיקת ספר', 'למחוק את "' + book.title + '"?\nאפשר יהיה לשחזר אותו מסל המחזור.', 'מחק', true))) return;
     if (act === 'return' && !(await confirmBox('החזרת ספר', '"' + book.title + '" חזר מ-' + book.lentTo + '?', 'הוחזר', false))) return;
@@ -1058,6 +1088,90 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
+  // ---------- new-book marks (editors only) ----------
+
+  var readPending = {}; // ids being marked as read: a reload must not bring them back
+  var readTimer, readChain = Promise.resolve();
+
+  function unreadIds() {
+    return Object.keys(state.unread).filter(function (id) { return state.byId[id]; });
+  }
+
+  function renderNewBar() {
+    var n = unreadIds().length;
+    $('newCount').textContent = n;
+    $('newBar').classList.toggle('hidden', !n && !state.newOnly);
+    $('newToggle').setAttribute('aria-pressed', String(state.newOnly));
+    $('newToggle').classList.toggle('bg-library-900', state.newOnly);
+    $('newToggle').classList.toggle('text-white', state.newOnly);
+    $('newToggle').classList.toggle('border-library-900', state.newOnly);
+    $('newToggle').classList.toggle('bg-white', !state.newOnly);
+    $('newToggle').classList.toggle('text-library-900', !state.newOnly);
+    $('markAllBtn').classList.toggle('hidden', !n);
+    if (state.newOnly && !n) { state.newOnly = false; renderNewBar(); }
+  }
+
+  /** Replaces the local list with the server's, keeping what is still being marked. */
+  function applyUnread(list) {
+    var next = {};
+    list.forEach(function (id) { if (!readPending[id]) next[id] = true; });
+    var same = Object.keys(next).length === Object.keys(state.unread).length &&
+      Object.keys(next).every(function (id) { return state.unread[id]; });
+    if (same) return; // already what is on screen: rebuilding the cards would only drop the keyboard focus
+    state.unread = next;
+    renderNewBar();
+    renderGrid();
+  }
+
+  function loadReadMarks() {
+    if (!state.user || !state.user.isEditor || !api.canCall()) return;
+    readChain = readChain.then(async function () {
+      try {
+        applyUnread((await api.call('getReadMarks')).unread);
+      } catch (e) { /* the marks are a convenience: viewing and editing work without them */ }
+    });
+  }
+
+  /** Several books can arrive in a row (e.g. a bulk write): one request is enough. */
+  function scheduleReadMarks() {
+    clearTimeout(readTimer);
+    readTimer = setTimeout(loadReadMarks, 400);
+  }
+
+  /** ids: array of book ids, or null for every unread book. The screen changes at once. */
+  function markRead(ids) {
+    var all = ids === null;
+    ids = all ? unreadIds() : ids.filter(function (id) { return state.unread[id]; });
+    if (!ids.length) return;
+    ids.forEach(function (id) {
+      delete state.unread[id];
+      readPending[id] = (readPending[id] || 0) + 1;
+    });
+    renderNewBar();
+    renderGrid();
+    // The card is rebuilt, so keep the keyboard where it was instead of dropping it on the page.
+    if (!all && ids.length === 1) {
+      var next = $('grid').querySelector('[data-id="' + ids[0] + '"] [data-act]');
+      if (next) next.focus({ preventScroll: true });
+    }
+    var done = function () {
+      ids.forEach(function (id) { if (!--readPending[id]) delete readPending[id]; });
+    };
+    readChain = readChain.then(async function () {
+      try {
+        var res = await authed('markRead', all ? { all: true } : { ids: ids });
+        done();
+        applyUnread(res.unread);
+      } catch (e) {
+        done();
+        ids.forEach(function (id) { if (state.byId[id]) state.unread[id] = true; });
+        renderNewBar();
+        renderGrid();
+        toast(errorText(e), true);
+      }
+    });
+  }
+
   // ---------- search, filters ----------
 
   function clearSearch() {
@@ -1073,8 +1187,10 @@
     state.location = null;
     state.genre = null;
     state.lentOnly = false;
+    state.newOnly = false;
     renderStats();
     renderChips();
+    renderNewBar();
   }
 
   var searchTimer;
@@ -1155,6 +1271,17 @@
     state.sort = this.value;
     renderFilterSummary();
     renderGrid();
+  });
+  $('newToggle').addEventListener('click', function () {
+    state.newOnly = !state.newOnly;
+    renderNewBar();
+    renderGrid();
+  });
+  $('markAllBtn').addEventListener('click', async function () {
+    var n = unreadIds().length;
+    if (!n) return;
+    if (!(await confirmBox('סימון הכול כנקרא', 'לסמן ' + (n === 1 ? 'ספר אחד' : n + ' ספרים') + ' כנקראו? זה משפיע רק עליכם, ושאר העורכים ימשיכו לראות את הסימון.', 'סמן הכול', false))) return;
+    markRead(null);
   });
   $('resetBtn').addEventListener('click', function () {
     clearFilters();

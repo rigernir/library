@@ -168,6 +168,7 @@
     }
     var state = null;
     var log = [];
+    var unread = null; // ids this mock editor has not marked as read (the real server keeps them in the sheet)
     var session = null; // 'editor' | 'viewer' | null
     var users = {
       editor: { email: 'editor@mock.local', name: 'ניר', isEditor: true },
@@ -187,6 +188,8 @@
       });
       var uniq = function (k) { return Array.from(new Set(books.map(function (b) { return b[k]; }))); };
       state = { books: books, locations: uniq('location'), genres: uniq('genre') };
+      // Everything that exists at start is read. MOCK_UNREAD (tests, screenshots) makes the first N books new.
+      unread = new Set(books.slice(0, Number(cfg.MOCK_UNREAD) || 0).map(function (b) { return b.id; }));
     }
 
     var pause = function () { return new Promise(function (r) { setTimeout(r, 120); }); };
@@ -210,6 +213,13 @@
             return b;
           });
         }
+        if (action === 'getReadMarks') return { unread: Array.from(unread) };
+        if (action === 'markRead') {
+          if (payload && payload.all === true) unread.clear();
+          else if (payload && Array.isArray(payload.ids)) payload.ids.forEach(function (id) { unread.delete(id); });
+          else throw apiError('VALIDATION');
+          return { unread: Array.from(unread) };
+        }
         if (action === 'getLog') {
           return log.slice(-200).reverse().map(function (e) { return Object.assign({ name: user.name }, e); });
         }
@@ -217,6 +227,8 @@
           email: user.email, now: new Date().toISOString(), uuid: function () { return crypto.randomUUID(); }, hash: hash,
         });
         state = Core.apply(state, out);
+        out.inserts.forEach(function (b) { unread.add(b.id); });
+        out.removes.forEach(function (id) { unread.delete(id); });
         log = log.concat(out.logs);
         return Core.snapshot(state, hash);
       },
