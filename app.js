@@ -587,6 +587,7 @@
     closeSuggest();
     locationTouched = false;
     $('locationHint').classList.add('hidden');
+    $('volumeHint').classList.add('hidden');
     $('bookDialogTitle').textContent = book ? 'עריכת ספר' : 'הוספת ספר חדש';
     ['title', 'author', 'series', 'volume', 'isbn'].forEach(function (k) { form.elements[k].value = src[k] || ''; });
     fillSelect(form.elements.location, state.locations, book ? book.location : '', 'בחרו מיקום...', true);
@@ -687,29 +688,72 @@
 
   // ---------- author suggestions ----------
 
-  var authorInput = form.elements.author, suggestBox = $('authorSuggest');
-  var suggestItems = [], suggestIdx = -1;
+  var authorInput = form.elements.author;
   var locationTouched = false; // the user chose a location by hand: stop choosing it for them
 
-  function closeSuggest() {
-    suggestItems = [];
-    suggestIdx = -1;
-    suggestBox.classList.add('hidden');
-    suggestBox.innerHTML = '';
-    authorInput.setAttribute('aria-expanded', 'false');
-    authorInput.removeAttribute('aria-activedescendant');
-  }
-
-  function renderSuggest() {
-    suggestBox.innerHTML = suggestItems.map(function (it, i) {
-      return '<li role="option" id="authorOpt' + i + '" data-i="' + i + '" aria-selected="' + (i === suggestIdx) + '" class="min-h-[44px] px-3 py-2 flex items-center justify-between gap-3 rounded-lg cursor-pointer text-base ' +
-        (i === suggestIdx ? 'bg-parchment-200' : 'hover:bg-parchment-100') + '"><span class="min-w-0 break-words font-medium">' + esc(it.author) +
-        '</span><span class="text-sm text-slate-600 shrink-0">' + it.count + (it.count === 1 ? ' ספר' : ' ספרים') + '</span></li>';
-    }).join('');
-    suggestBox.classList.toggle('hidden', !suggestItems.length);
-    authorInput.setAttribute('aria-expanded', String(suggestItems.length > 0));
-    if (suggestIdx >= 0) authorInput.setAttribute('aria-activedescendant', 'authorOpt' + suggestIdx);
-    else authorInput.removeAttribute('aria-activedescendant');
+  /**
+   * A list of existing values under a text field (authors, series), opened after 3 letters. Mouse, keyboard
+   * (arrows, Enter picks without submitting, Escape closes only the list) and screen readers are handled here.
+   * find(text) -> [{ text, count, data }]; onPick(item) runs after the field was filled; onLeave() on blur.
+   */
+  function suggestField(input, box, prefix, find, onPick, onLeave) {
+    var items = [], idx = -1;
+    function close() {
+      items = [];
+      idx = -1;
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+    }
+    function render() {
+      box.innerHTML = items.map(function (it, i) {
+        return '<li role="option" id="' + prefix + i + '" data-i="' + i + '" aria-selected="' + (i === idx) + '" class="min-h-[44px] px-3 py-2 flex items-center justify-between gap-3 rounded-lg cursor-pointer text-base ' +
+          (i === idx ? 'bg-parchment-200' : 'hover:bg-parchment-100') + '"><span class="min-w-0 break-words font-medium">' + esc(it.text) +
+          '</span><span class="text-sm text-slate-600 shrink-0">' + it.count + (it.count === 1 ? ' ספר' : ' ספרים') + '</span></li>';
+      }).join('');
+      box.classList.toggle('hidden', !items.length);
+      input.setAttribute('aria-expanded', String(items.length > 0));
+      if (idx >= 0) input.setAttribute('aria-activedescendant', prefix + idx);
+      else input.removeAttribute('aria-activedescendant');
+    }
+    function pick(i) {
+      var it = items[i];
+      if (!it) return;
+      input.value = it.text;
+      close();
+      onPick(it);
+    }
+    input.addEventListener('input', function () {
+      items = find(input.value);
+      idx = -1;
+      render();
+    });
+    input.addEventListener('keydown', function (e) {
+      var open = items.length > 0;
+      if (e.key === 'Escape' && open) {
+        e.preventDefault(); // closes the list, not the whole dialog
+        close();
+      } else if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        idx = (idx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        render();
+      } else if (open && e.key === 'Enter' && idx >= 0) {
+        e.preventDefault(); // picks the suggestion, does not submit the form
+        pick(idx);
+      }
+    });
+    input.addEventListener('blur', function () {
+      close();
+      if (onLeave) onLeave();
+    });
+    // mousedown keeps the focus in the field; the choice is made on click.
+    box.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    box.addEventListener('click', function (e) {
+      var li = e.target.closest('[data-i]');
+      if (li) pick(Number(li.dataset.i));
+    });
+    return close;
   }
 
   /** Only when adding a book, and never over a location the user picked. */
@@ -721,44 +765,36 @@
     $('locationHint').classList.remove('hidden');
   }
 
-  function pickAuthor(i) {
-    var it = suggestItems[i];
-    if (!it) return;
-    authorInput.value = it.author;
-    closeSuggest();
-    autoLocation(it.location);
-  }
-
-  authorInput.addEventListener('input', function () {
-    suggestItems = Logic.suggestAuthors(state.books, authorInput.value, 6);
-    suggestIdx = -1;
-    renderSuggest();
-  });
-  authorInput.addEventListener('keydown', function (e) {
-    var open = suggestItems.length > 0;
-    if (e.key === 'Escape' && open) {
-      e.preventDefault(); // closes the list, not the whole dialog
-      closeSuggest();
-    } else if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-      e.preventDefault();
-      suggestIdx = (suggestIdx + (e.key === 'ArrowDown' ? 1 : -1) + suggestItems.length) % suggestItems.length;
-      renderSuggest();
-    } else if (open && e.key === 'Enter' && suggestIdx >= 0) {
-      e.preventDefault(); // picks the suggestion, does not submit the form
-      pickAuthor(suggestIdx);
-    }
-  });
-  authorInput.addEventListener('blur', function () {
-    closeSuggest();
+  var closeAuthorSuggest = suggestField(authorInput, $('authorSuggest'), 'authorOpt', function (text) {
+    return Logic.suggestAuthors(state.books, text, 6).map(function (a) { return { text: a.author, count: a.count, data: a }; });
+  }, function (it) {
+    autoLocation(it.data.location);
+  }, function () {
     // Typed a full name that is already in the library: same help as picking it.
     autoLocation(Logic.authorLocation(state.books, authorInput.value));
   });
-  // mousedown keeps the focus in the field; the choice is made on click.
-  suggestBox.addEventListener('mousedown', function (e) { e.preventDefault(); });
-  suggestBox.addEventListener('click', function (e) {
-    var li = e.target.closest('[data-i]');
-    if (li) pickAuthor(Number(li.dataset.i));
+
+  // Series: picking one also fills what is known (author, next volume) when those fields are still empty.
+  var closeSeriesSuggest = suggestField(form.elements.series, $('seriesSuggest'), 'seriesOpt', function (text) {
+    return Logic.suggestSeries(state.books, text, 6).map(function (s) { return { text: s.series, count: s.count, data: s }; });
+  }, function (it) {
+    if (editing && !editing.base) { // only when adding a book
+      if (!form.elements.author.value.trim() && it.data.author) form.elements.author.value = it.data.author;
+      if (!form.elements.volume.value.trim() && it.data.next) {
+        form.elements.volume.value = it.data.next;
+        $('volumeHint').textContent = 'הכרך הבא לפי הכרכים שיש בספרייה. אפשר לשנות.';
+        $('volumeHint').classList.remove('hidden');
+      }
+    }
+    form.elements.volume.focus();
   });
+  form.elements.volume.addEventListener('input', function () { $('volumeHint').classList.add('hidden'); });
+
+  function closeSuggest() {
+    closeAuthorSuggest();
+    closeSeriesSuggest();
+  }
+
   form.elements.location.addEventListener('change', function () {
     locationTouched = true;
     $('locationHint').classList.add('hidden');
@@ -950,7 +986,7 @@
   }
 
   var LISTS_TITLE = 'מיקומים וז׳אנרים';
-  var KIND_NAMES = { location: 'המיקום', genre: 'הז׳אנר' };
+  var KIND_NAMES = { location: 'המיקום', genre: 'הז׳אנר', series: 'הסדרה' };
 
   function parseJson(s) {
     try { return s ? JSON.parse(s) : null; } catch (e) { return null; }
@@ -1067,6 +1103,244 @@
           if (!(await confirmBox('הסרה', 'להסיר את "' + value + '" מהרשימה?', 'הסר', true))) return;
           return run('removeValue', { kind: kind, value: value }, 'הוסר');
         }
+      }
+    };
+  }
+
+  // ---------- series ----------
+
+  var SERIES_TITLE = 'סדרות';
+  var seriesStatus = {}; // normalized name -> 'open' | 'done'
+
+  function setSeriesStatusMap(list) {
+    seriesStatus = {};
+    list.forEach(function (s) { seriesStatus[Logic.normalize(s.name)] = s.status; });
+  }
+
+  function seriesChip(n, have) {
+    return '<span class="inline-flex items-center justify-center min-w-[2rem] h-8 px-1.5 rounded-lg text-sm font-bold ' +
+      (have ? 'bg-library-900 text-white' : 'border border-dashed border-slate-500 text-slate-700') + '">' + esc(n) + '</span>';
+  }
+
+  /** Numbers the library has (filled) and the gaps up to the highest one (dashed). Spoken as text for screen readers. */
+  function volumeStrip(s) {
+    if (!s.volumes.length) return s.unknown ? '<p class="text-sm text-slate-600">אין מספרי כרכים</p>' : '';
+    var have = {};
+    s.volumes.forEach(function (v) { have[v] = true; });
+    var chips = '', missing = [];
+    if (s.max <= 60) {
+      for (var i = 1; i <= Math.floor(s.max); i++) {
+        chips += seriesChip(i, !!have[i]);
+        if (!have[i]) missing.push(i);
+      }
+      s.volumes.filter(function (v) { return v % 1; }).forEach(function (v) { chips += seriesChip(v, true); });
+    } else {
+      chips = s.volumes.map(function (v) { return seriesChip(v, true); }).join('');
+    }
+    var label = 'כרכים בספרייה: ' + s.volumes.join(', ') + (missing.length ? '. חסרים: ' + missing.join(', ') : '');
+    return '<div role="img" aria-label="' + esc(label) + '" class="flex flex-wrap gap-1.5">' + chips + '</div>' +
+      (s.unknown ? '<p class="text-sm text-slate-600 mt-1.5">ועוד ' + s.unknown + (s.unknown === 1 ? ' ספר' : ' ספרים') + ' בלי מספר כרך</p>' : '');
+  }
+
+  var seriesFilter = '';
+
+  function seriesListHtml(mode) {
+    var q = Logic.tokens(seriesFilter);
+    var list = Logic.seriesIndex(state.books).filter(function (s) {
+      return q.every(function (t) { return s.key.indexOf(t) !== -1; });
+    });
+    if (!list.length) return '<p class="text-base text-slate-600 text-center py-6">' + (seriesFilter ? 'לא נמצאה סדרה בשם הזה' : 'עדיין אין סדרות. הוסיפו שם סדרה וכרך בטופס הספר, או השתמשו בהצעות.') + '</p>';
+    return '<ul class="space-y-2">' + list.map(function (s) {
+      var st = seriesStatus[s.key] || '';
+      var head = '<div class="min-w-0"><div class="font-bold text-base break-words">' + esc(s.name) + '</div>' +
+        '<div class="text-sm text-slate-600">' + esc(s.authors.slice(0, 2).join(', ')) + (s.authors.length ? ' · ' : '') + s.count + (s.count === 1 ? ' ספר' : ' ספרים') + '</div></div>';
+      var inner;
+      if (mode && mode.rename === s.key) {
+        inner = head + '<input class="field" data-input value="' + esc(s.name) + '" maxlength="300" aria-label="שם חדש לסדרה" />' +
+          '<p class="text-sm text-slate-600">אם השם זהה לסדרה אחרת, הסדרות יתמזגו.</p>' +
+          '<div class="flex gap-2"><button data-do="rename-save" class="btn-primary text-sm flex-1">שמור</button><button data-do="cancel" class="btn-secondary text-sm flex-1">ביטול</button></div>';
+      } else {
+        inner = '<div class="flex items-start justify-between gap-2">' + head +
+          '<select data-status aria-label="סטטוס הסדרה ' + esc(s.name) + '" class="field !w-auto shrink-0 text-sm min-h-[44px]">' +
+          [['', 'סטטוס לא ידוע'], ['open', 'פתוחה'], ['done', 'הסתיימה']].map(function (o) {
+            return '<option value="' + o[0] + '"' + (o[0] === st ? ' selected' : '') + '>' + o[1] + '</option>';
+          }).join('') + '</select></div>' + volumeStrip(s) +
+          '<div class="flex gap-2"><button data-do="show" class="btn-secondary text-sm flex-1">הצג בספרייה</button><button data-do="rename" class="btn-secondary text-sm flex-1">שינוי שם</button></div>';
+      }
+      return '<li class="bg-white border border-parchment-300 rounded-2xl p-3 space-y-2.5" data-key="' + esc(s.key) + '">' + inner + '</li>';
+    }).join('') + '</ul>';
+  }
+
+  async function openSeries() {
+    openPanel(SERIES_TITLE);
+    var body = $('panelBody');
+    try {
+      await chain;
+      setSeriesStatusMap((await authed('getSeriesStatus')).status);
+    } catch (e) {
+      body.innerHTML = '<p class="text-sm text-red-700 font-bold">' + esc(errorText(e)) + '</p>';
+      return;
+    }
+    var suggestions = Logic.suggestSeriesGroups(state.books);
+    var count = suggestions.reduce(function (n, g) { return n + g.items.length; }, 0);
+    body.innerHTML =
+      '<p class="text-base text-slate-600 mb-3">סדרה שסומנה "הסתיימה" לא תיבדק בחיפוש כרכים חדשים. הסימון נשמר לכל העורכים.</p>' +
+      (count ? '<button data-do="suggest" class="btn-primary w-full mb-3">השלמת סדרות: ' + count + ' ספרים עם הצעה</button>' : '') +
+      '<input id="seriesFilter" class="field mb-3" placeholder="חיפוש סדרה" value="' + esc(seriesFilter) + '" aria-label="חיפוש סדרה" />' +
+      '<div id="seriesList">' + seriesListHtml(null) + '</div>';
+    var list = $('seriesList');
+    var busy = false;
+    $('seriesFilter').oninput = function () { seriesFilter = this.value; list.innerHTML = seriesListHtml(null); };
+    var byKey = function (key) { return Logic.seriesIndex(state.books).filter(function (s) { return s.key === key; })[0]; };
+    body.onchange = async function (ev) {
+      var sel = ev.target.closest('[data-status]');
+      if (!sel) return;
+      var key = sel.closest('[data-key]').dataset.key, s = byKey(key);
+      if (!s) return;
+      sel.disabled = true;
+      try {
+        setSeriesStatusMap((await authed('setSeriesStatus', { name: s.name, status: sel.value })).status);
+        toast('הסטטוס נשמר');
+      } catch (e) {
+        sel.value = seriesStatus[key] || '';
+        toast(errorText(e), true);
+      } finally {
+        sel.disabled = false;
+      }
+    };
+    body.onclick = async function (ev) {
+      var btn = ev.target.closest('[data-do]');
+      if (!btn || busy) return;
+      if (btn.dataset.do === 'suggest') return openSeriesSuggestions();
+      var row = btn.closest('[data-key]');
+      var key = row.dataset.key, s = byKey(key);
+      if (!s) return;
+      switch (btn.dataset.do) {
+        case 'cancel': list.innerHTML = seriesListHtml(null); return;
+        case 'rename':
+          list.innerHTML = seriesListHtml({ rename: key });
+          list.querySelector('[data-input]').focus();
+          return;
+        case 'show':
+          $('panelDialog').close();
+          clearFilters();
+          state.query = s.name;
+          state.scanResult = null;
+          $('searchInput').value = s.name;
+          $('clearSearchBtn').classList.remove('hidden');
+          renderBanner();
+          renderGrid();
+          window.scrollTo({ top: 0 });
+          return;
+        case 'rename-save': {
+          var name = row.querySelector('[data-input]').value;
+          busy = true;
+          btn.disabled = true;
+          try {
+            await writeFast('renameSeries', { name: s.name, newName: name }, 'שינוי שם הסדרה לא נשמר.');
+            toast('שם הסדרה עודכן');
+            authed('getSeriesStatus').then(function (r) { setSeriesStatusMap(r.status); }).catch(function () {});
+            list.innerHTML = seriesListHtml(null);
+          } catch (e) {
+            toast(errorText(e), true);
+          } finally {
+            busy = false;
+            btn.disabled = false;
+          }
+        }
+      }
+    };
+  }
+
+  var SUGGEST_KINDS = {
+    existing: ['סדרה שכבר בספרייה', 'bg-emerald-50 text-emerald-800 border-emerald-200'],
+    numbered: ['לפי המספר בסוף השם', 'bg-sky-50 text-sky-800 border-sky-200'],
+    prefix: ['לפי מילים משותפות. פחות בטוח', 'bg-amber-50 text-amber-800 border-amber-200'],
+  };
+
+  /** Proposals for books that have no series yet. Nothing is saved until the owner presses apply. */
+  function openSeriesSuggestions() {
+    openPanel('השלמת סדרות');
+    var groups = Logic.suggestSeriesGroups(state.books);
+    var body = $('panelBody');
+    var back = '<button data-do="back" class="btn-secondary text-sm mb-3">חזרה לרשימת הסדרות</button>';
+    if (!groups.length) {
+      body.innerHTML = back + '<p class="text-base text-slate-600 text-center py-6">אין הצעות. כל מה שאפשר היה לזהות כבר מסודר.</p>';
+      body.onclick = function (ev) { if (ev.target.closest('[data-do=back]')) openSeries(); };
+      body.onchange = null;
+      return;
+    }
+    body.innerHTML = back +
+      '<p class="text-base text-slate-600 mb-3">ההצעות מבוססות על שמות הספרים והסופרים. עברו עליהן: אפשר לתקן שם סדרה או מספר כרך, ולהסיר ספר שלא שייך. מה שמסומן יישמר כשתלחצו "החל".</p>' +
+      '<ul class="space-y-3">' + groups.map(function (g, gi) {
+        var kind = SUGGEST_KINDS[g.kind];
+        var on = g.kind !== 'prefix';
+        return '<li class="bg-white border border-parchment-300 rounded-2xl p-3 space-y-2" data-group="' + gi + '">' +
+          '<div class="flex flex-wrap items-center gap-2"><label class="inline-flex items-center justify-center min-h-[44px] min-w-[44px]"><input type="checkbox" data-group-check class="w-5 h-5" aria-label="כל הספרים של ההצעה"' + (on ? ' checked' : '') + ' /></label>' +
+          '<input class="field flex-1 min-w-[10rem]" data-name value="' + esc(g.name) + '" maxlength="300" aria-label="שם הסדרה" />' +
+          '<span class="px-2.5 py-1 rounded-lg text-sm font-bold border ' + kind[1] + '">' + kind[0] + '</span></div>' +
+          (g.author ? '<div class="text-sm text-slate-600">' + esc(g.author) + '</div>' : '') +
+          g.items.map(function (it, ii) {
+            return '<div class="flex items-center gap-2" data-item="' + ii + '"><label class="flex items-center gap-2 min-h-[44px] flex-1 min-w-0"><input type="checkbox" data-item-check class="w-5 h-5 shrink-0"' + (on ? ' checked' : '') + ' />' +
+              '<span class="min-w-0 break-words text-base">' + esc(it.title) + '</span></label>' +
+              '<input class="field !w-16 !px-2 text-center shrink-0" data-vol inputmode="decimal" maxlength="10" value="' + esc(it.volume) + '" placeholder="כרך" aria-label="כרך של ' + esc(it.title) + '" /></div>';
+          }).join('') + '</li>';
+      }).join('') + '</ul>' +
+      '<div class="sticky bottom-0 bg-parchment-50 pt-3 mt-3 border-t border-parchment-200"><button data-do="apply" class="btn-primary w-full"></button></div>';
+    var applyBtn = body.querySelector('[data-do=apply]');
+    var chosen = function () {
+      var out = [];
+      body.querySelectorAll('[data-group]').forEach(function (li) {
+        var g = groups[Number(li.dataset.group)];
+        var name = li.querySelector('[data-name]').value.trim();
+        li.querySelectorAll('[data-item]').forEach(function (row) {
+          if (!row.querySelector('[data-item-check]').checked) return;
+          out.push({ group: li, id: g.items[Number(row.dataset.item)].id, series: name, volume: row.querySelector('[data-vol]').value.trim() });
+        });
+      });
+      return out;
+    };
+    var count = function () {
+      var n = chosen().length;
+      applyBtn.textContent = n ? 'החל על ' + n + (n === 1 ? ' ספר' : ' ספרים') : 'לא נבחרו ספרים';
+      applyBtn.disabled = !n;
+    };
+    count();
+    var busy = false;
+    body.onchange = function (ev) {
+      var gc = ev.target.closest('[data-group-check]');
+      if (gc) gc.closest('[data-group]').querySelectorAll('[data-item-check]').forEach(function (c) { c.checked = gc.checked; });
+      count();
+    };
+    body.oninput = count;
+    body.onclick = async function (ev) {
+      var btn = ev.target.closest('[data-do]');
+      if (!btn || busy) return;
+      if (btn.dataset.do === 'back') return openSeries();
+      var picked = chosen();
+      var empty = picked.filter(function (p) { return !p.series; })[0];
+      if (empty) {
+        toast('חסר שם סדרה בהצעה שסומנה', true);
+        empty.group.querySelector('[data-name]').focus();
+        return;
+      }
+      busy = true;
+      btn.disabled = true;
+      try {
+        for (var i = 0; i < picked.length; i += 200) {
+          var items = picked.slice(i, i + 200).map(function (p) {
+            var b = state.byId[p.id];
+            return { id: p.id, v: b ? b.v : '', series: p.series, volume: p.volume };
+          });
+          await write('setSeries', { items: items });
+        }
+        toast('עודכנו ' + picked.length + (picked.length === 1 ? ' ספר' : ' ספרים'));
+        openSeriesSuggestions();
+      } catch (e) {
+        toast(errorText(e), true);
+        btn.disabled = false;
+      } finally {
+        busy = false;
       }
     };
   }
@@ -1324,6 +1598,7 @@
   $('binBtn').addEventListener('click', openBin);
   $('logBtn').addEventListener('click', openLog);
   $('listsBtn').addEventListener('click', openLists);
+  $('seriesBtn').addEventListener('click', openSeries);
   $('exportBtn').addEventListener('click', exportCsv);
   $('refreshBtn').addEventListener('click', function () { load('manual'); });
   $('retryBtn').addEventListener('click', function () { load(); });

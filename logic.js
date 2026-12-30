@@ -186,7 +186,195 @@ var Logic = (function () {
     return Object.keys(locs).sort(function (x, y) { return locs[y] - locs[x] || (x < y ? -1 : 1); })[0] || '';
   }
 
+  // ---------- series ----------
+
+  /** "3" -> 3, "8.5" -> 8.5. Anything else ("", "א", "1-2") is not a number: null. */
+  function volumeNumber(v) {
+    var s = str(v).trim();
+    return /^\d{1,3}(\.\d)?$/.test(s) ? parseFloat(s) : null;
+  }
+
+  function commonest(counts) {
+    return Object.keys(counts).sort(function (x, y) { return counts[y] - counts[x] || (x < y ? -1 : 1); })[0] || '';
+  }
+
+  /**
+   * Every series in the library, one entry per name ignoring case and punctuation.
+   * name: the spelling used most. volumes: the numeric ones, sorted, without repeats.
+   * unknown: books of the series whose volume is empty or not a number.
+   */
+  function seriesIndex(books) {
+    var groups = {};
+    books.forEach(function (b) {
+      var key = normalize(b.series);
+      if (!key) return;
+      var g = groups[key] || (groups[key] = { key: key, spellings: {}, authors: {}, count: 0, nums: {}, unknown: 0, ids: [] });
+      var raw = str(b.series).replace(/\s+/g, ' ').trim();
+      g.spellings[raw] = (g.spellings[raw] || 0) + 1;
+      var a = str(b.author).trim();
+      if (a) g.authors[a] = (g.authors[a] || 0) + 1;
+      g.count++;
+      g.ids.push(b.id);
+      var n = volumeNumber(b.volume);
+      if (n === null) g.unknown++;
+      else g.nums[n] = true;
+    });
+    return Object.keys(groups).map(function (k) {
+      var g = groups[k];
+      var volumes = Object.keys(g.nums).map(Number).sort(function (x, y) { return x - y; });
+      return {
+        key: g.key, name: commonest(g.spellings), count: g.count, ids: g.ids,
+        authors: Object.keys(g.authors).sort(function (x, y) { return g.authors[y] - g.authors[x] || (x < y ? -1 : 1); }),
+        volumes: volumes, max: volumes.length ? volumes[volumes.length - 1] : null, unknown: g.unknown,
+      };
+    }).sort(function (a, b) { return compareText(a.name, b.name); });
+  }
+
+  /** The spelling the library already uses for this series (ignoring case and punctuation), else the name as given. */
+  function canonicalSeries(books, name) {
+    var key = normalize(name);
+    if (!key) return str(name);
+    var spellings = {};
+    books.forEach(function (b) {
+      if (normalize(b.series) === key) {
+        var raw = str(b.series).replace(/\s+/g, ' ').trim();
+        spellings[raw] = (spellings[raw] || 0) + 1;
+      }
+    });
+    return commonest(spellings) || str(name);
+  }
+
+  /**
+   * Series already in the library whose name matches what is being typed (3+ letters), same rules as
+   * suggestAuthors. next: the volume after the highest numbered one, to suggest for the new book.
+   */
+  function suggestSeries(books, query, limit) {
+    var q = normalize(query);
+    if (q.length < 3) return [];
+    var qt = q.split(' ');
+    var out = seriesIndex(books).filter(function (s) {
+      var words = s.key.split(' ');
+      return qt.every(function (t) { return words.some(function (w) { return w.indexOf(t) === 0; }); });
+    });
+    out.sort(function (a, b) {
+      var pa = a.key.indexOf(q) === 0 ? 0 : 1, pb = b.key.indexOf(q) === 0 ? 0 : 1;
+      return pa - pb || b.count - a.count || a.key.localeCompare(b.key, 'he');
+    });
+    return out.slice(0, limit || 6).map(function (s) {
+      return { series: s.name, count: s.count, author: s.authors[0] || '', next: s.max === null ? '' : String(Math.floor(s.max) + 1) };
+    });
+  }
+
+  var STOP_WORDS = ['של', 'את', 'על', 'עם', 'אל', 'מן', 'אני', 'הוא', 'היא', 'כל', 'לא', 'גם', 'אם', 'זה', 'זו', 'או', 'מה', 'מי', 'אין', 'יש'];
+
+  var LETTER_VOLUMES = 'אבגדהוזחטי';
+
+  /**
+   * "הסיפור המושלם 3" -> { name: "הסיפור המושלם", volume: "3" }. Also "... כרך 3", "... חלק ב".
+   * One or two digits only: "החדר 622" is a title, not volume 622. Else null.
+   */
+  function titleNumber(title) {
+    var t = str(title).replace(/\s+/g, ' ').trim();
+    var m = /^(.*\S)[\s,:\-\u2013]*(?:כרך|חלק|ספר)\s*(\d{1,2})$/.exec(t) || /^(.*\S)\s+(\d{1,2})$/.exec(t);
+    var volume = m && String(parseInt(m[2], 10));
+    if (!m) {
+      m = /^(.*\S)[\s,:\-\u2013]*(?:כרך|חלק|ספר)\s+([אבגדהוזחטי])['\u05F3]?$/.exec(t);
+      volume = m && String(LETTER_VOLUMES.indexOf(m[2]) + 1);
+    }
+    if (!m) return null;
+    var name = m[1].replace(/[\s,:\-\u2013]+$/, '');
+    return normalize(name).length >= 2 ? { name: name, volume: volume } : null;
+  }
+
+  function titleWords(title) {
+    return str(title).trim().split(/\s+/).filter(function (w) { return normalize(w); });
+  }
+
+  /**
+   * Proposes series for books that have none, for the owner to approve (nothing is applied here).
+   *  existing: the title starts with the name of a series that is already in the library (same author).
+   *  numbered: titles that end with a number: "שליחות חשאית 3" is volume 3 of "שליחות חשאית".
+   *  prefix:   two or more books by one author that open with the same two or more words. No volume guess.
+   * Returns [{ kind, name, author, items: [{ id, title, volume }] }], most reliable kinds first.
+   */
+  function suggestSeriesGroups(books) {
+    var index = seriesIndex(books);
+    var known = {};
+    index.forEach(function (s) { known[s.key] = s; });
+    var free = books.filter(function (b) { return !normalize(b.series) && normalize(b.title); });
+    var groups = {};
+    var used = {};
+    var proposed = {}; // names proposed below as new series: other books of the same author can join them
+    function add(kind, name, book, volume) {
+      var key = kind + '|' + normalize(name) + '|' + normalize(book.author);
+      var g = groups[key] || (groups[key] = { kind: kind, name: name, author: str(book.author).trim(), items: [] });
+      g.items.push({ id: book.id, title: str(book.title), volume: volume });
+      used[book.id] = true;
+    }
+
+    // Numbered titles, joined to a series the library already has when the name matches.
+    free.forEach(function (b) {
+      var t = titleNumber(b.title);
+      if (!t) return;
+      var s = known[normalize(t.name)];
+      add(s ? 'existing' : 'numbered', s ? s.name : t.name, b, t.volume);
+      if (!s && !proposed[normalize(t.name)]) proposed[normalize(t.name)] = { key: normalize(t.name), name: t.name, authors: [str(b.author).trim()], kind: 'numbered' };
+    });
+    var candidates = index.map(function (s) { return { key: s.key, name: s.name, authors: s.authors, kind: 'existing' }; })
+      .concat(Object.keys(proposed).map(function (k) { return proposed[k]; }));
+
+    // Titles that start with the name of an existing series by the same author.
+    free.forEach(function (b) {
+      if (used[b.id]) return;
+      var nt = normalize(b.title);
+      var hit = candidates.filter(function (s) {
+        return s.key.split(' ').length >= 2 && nt.indexOf(s.key + ' ') === 0 &&
+          s.authors.some(function (a) { return normalize(a) === normalize(b.author); });
+      })[0];
+      if (hit) add(hit.kind, hit.name, b, '');
+    });
+
+    // Same author, same opening words.
+    var byAuthor = {};
+    free.forEach(function (b) {
+      if (used[b.id]) return;
+      var w = titleWords(b.title).map(normalize);
+      if (w.length < 2 || STOP_WORDS.indexOf(w[0]) !== -1 || STOP_WORDS.indexOf(w[1]) !== -1 || w[0].length < 2 || w[1].length < 2) return;
+      var k = normalize(b.author) + '|' + w[0] + ' ' + w[1];
+      (byAuthor[k] || (byAuthor[k] = [])).push(b);
+    });
+    Object.keys(byAuthor).forEach(function (k) {
+      var list = byAuthor[k];
+      if (list.length < 2) return;
+      var first = titleWords(list[0].title);
+      var n = 2;
+      while (n < first.length && list.every(function (b) {
+        var w = titleWords(b.title);
+        return w.length > n && normalize(w[n]) === normalize(first[n]);
+      })) n++;
+      var name = first.slice(0, n).join(' ').replace(/[\s,:\-\u2013]+$/, '');
+      var s = candidates.filter(function (c) { return c.key === normalize(name); })[0];
+      list.forEach(function (b) { add(s ? s.kind : 'prefix', s ? s.name : name, b, ''); });
+    });
+
+    var order = { existing: 0, numbered: 1, prefix: 2 };
+    return Object.keys(groups).map(function (k) { return groups[k]; }).sort(function (a, b) {
+      return order[a.kind] - order[b.kind] || compareText(a.name, b.name);
+    }).map(function (g) {
+      // Known volumes in order, the ones without a guess last.
+      g.items.sort(function (x, y) {
+        return (x.volume ? 0 : 1) - (y.volume ? 0 : 1) || compareVolume(x.volume, y.volume) || compareText(x.title, y.title);
+      });
+      return g;
+    });
+  }
+
   return {
+    volumeNumber: volumeNumber,
+    seriesIndex: seriesIndex,
+    canonicalSeries: canonicalSeries,
+    suggestSeries: suggestSeries,
+    suggestSeriesGroups: suggestSeriesGroups,
     suggestAuthors: suggestAuthors,
     authorLocation: authorLocation,
     csvCell: csvCell,

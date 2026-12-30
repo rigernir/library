@@ -48,6 +48,7 @@
           <button id="binBtn" class="menu-item"><svg class="w-5 h-5 shrink-0 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2m2 0l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6m5 5v6m4-6v6"/></svg>סל מחזור</button>
           <button id="logBtn" class="menu-item"><svg class="w-5 h-5 shrink-0 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4l3 2M3 12a9 9 0 109-9 9.7 9.7 0 00-6.7 2.8L3 8m0-5v5h5"/></svg>יומן שינויים</button>
           <button id="listsBtn" class="menu-item"><svg class="w-5 h-5 shrink-0 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M14 4v4M8 10v4M18 16v4"/></svg>מיקומים וז׳אנרים</button>
+          <button id="seriesBtn" class="menu-item"><svg class="w-5 h-5 shrink-0 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5V5a2 2 0 012-2h12v14H6.5A2.5 2.5 0 004 19.5zm0 0A2.5 2.5 0 006.5 22H20M9 7h6M9 11h6"/></svg>סדרות</button>
         </div>
         <button id="refreshBtn" class="menu-item"><svg class="w-5 h-5 shrink-0 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>רענון הרשימה</button>
         <button id="exportBtn" class="menu-item"><svg class="w-5 h-5 shrink-0 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>ייצוא CSV</button>
@@ -154,9 +155,13 @@
       </div>
       <label class="block"><span class="lbl">סוג ספר / ז׳אנר</span><select name="genre" class="field"></select></label>
       <div class="flex gap-2.5">
-        <label class="block flex-[2] min-w-0"><span class="lbl">סדרה</span><input name="series" class="field" maxlength="300" /></label>
+        <div class="relative flex-[2] min-w-0">
+          <label class="block"><span class="lbl">סדרה</span><input name="series" class="field" maxlength="300" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="seriesSuggest" /></label>
+          <ul id="seriesSuggest" role="listbox" aria-label="סדרות קיימות" class="hidden absolute inset-x-0 top-full mt-1 z-20 max-h-56 overflow-y-auto bg-white border border-[#94805A] rounded-xl shadow-lg p-1"></ul>
+        </div>
         <label class="block flex-1 min-w-0"><span class="lbl">כרך</span><input name="volume" class="field" maxlength="50" /></label>
       </div>
+      <p id="volumeHint" class="hidden text-sm text-slate-600 -mt-2"></p>
       <div>
         <label for="isbnInput" class="lbl">ברקוד / ISBN</label>
         <div class="flex gap-2">

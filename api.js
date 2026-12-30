@@ -168,6 +168,7 @@
     }
     var state = null;
     var log = [];
+    var seriesStatus = {}; // normalized series name -> { name, status }
     var unread = null; // ids this mock editor has not marked as read (the real server keeps them in the sheet)
     var session = null; // 'editor' | 'viewer' | null
     var users = {
@@ -220,6 +221,14 @@
           else throw apiError('VALIDATION');
           return { unread: Array.from(unread) };
         }
+        if (action === 'getSeriesStatus') return { status: Object.keys(seriesStatus).map(function (k) { return seriesStatus[k]; }) };
+        if (action === 'setSeriesStatus') {
+          var sname = payload && typeof payload.name === 'string' ? payload.name.replace(/\s+/g, ' ').trim() : '';
+          if (!Logic.normalize(sname) || ['open', 'done', ''].indexOf(payload.status) === -1) throw apiError('VALIDATION');
+          if (payload.status) seriesStatus[Logic.normalize(sname)] = { name: sname, status: payload.status };
+          else delete seriesStatus[Logic.normalize(sname)];
+          return { status: Object.keys(seriesStatus).map(function (k) { return seriesStatus[k]; }) };
+        }
         if (action === 'getLog') {
           return log.slice(-200).reverse().map(function (e) { return Object.assign({ name: user.name }, e); });
         }
@@ -227,6 +236,15 @@
           email: user.email, now: new Date().toISOString(), uuid: function () { return crypto.randomUUID(); }, hash: hash,
         });
         state = Core.apply(state, out);
+        if (action === 'renameSeries') {
+          var from = Logic.normalize(payload.name), to = String(payload.newName).replace(/\s+/g, ' ').trim();
+          var old = seriesStatus[from];
+          if (old) {
+            var target = seriesStatus[Logic.normalize(to)];
+            delete seriesStatus[from];
+            seriesStatus[Logic.normalize(to)] = { name: to, status: (target && target.status === 'done') || old.status === 'done' ? 'done' : old.status };
+          }
+        }
         out.inserts.forEach(function (b) { unread.add(b.id); });
         out.removes.forEach(function (id) { unread.delete(id); });
         log = log.concat(out.logs);

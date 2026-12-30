@@ -132,6 +132,8 @@ var Core = (function () {
       if (twin) f[kind] = twin;
       else out.lists[key] = state[key].concat([value]);
     });
+    // "הארי פוטר" and "הארי  פוטר." are the same series: reuse the spelling the library already has.
+    if (f.series) f.series = L.canonicalSeries(state.books, f.series);
     return f;
   }
 
@@ -249,6 +251,56 @@ var Core = (function () {
       touch(book, ctx);
       out.updates.push(book);
       out.logs.push(logEntry(ctx, 'return', book, old, book));
+    },
+
+    /**
+     * Sets series and volume on many books at once (the "complete series" screen).
+     * payload.items: [{ id, v, series, volume }]. Books whose values would not change are skipped.
+     */
+    setSeries: function (state, p, ctx, out) {
+      var items = Array.isArray(p.items) ? p.items : null;
+      if (!items || !items.length || items.length > 200) fail('VALIDATION', { field: 'items' });
+      var seen = {};
+      items.forEach(function (it) {
+        if (!it || typeof it !== 'object' || seen[it.id]) fail('VALIDATION', { field: 'items' });
+        seen[it.id] = true;
+        var old = liveBook(state, it.id);
+        checkVersion(old, it, ctx);
+        var series = cleanText(it.series, 'series');
+        var volume = cleanText(it.volume, 'volume', 50);
+        if (volume && !series) fail('VALIDATION', { field: 'series', reason: 'required' });
+        if (series) series = L.canonicalSeries(state.books.concat(out.updates), series);
+        if (series === (old.series || '') && volume === (old.volume || '')) return;
+        var book = copy(old);
+        book.series = series;
+        book.volume = volume;
+        touch(book, ctx);
+        out.updates.push(book);
+        out.logs.push(logEntry(ctx, 'edit', book, old, book));
+      });
+    },
+
+    /** Renames a series everywhere. A name that matches another series (ignoring case and punctuation) merges them. */
+    renameSeries: function (state, p, ctx, out) {
+      var from = cleanText(p.name, 'name');
+      var to = cleanText(p.newName, 'newName');
+      if (!from) fail('VALIDATION', { field: 'name', reason: 'required' });
+      if (!to) fail('VALIDATION', { field: 'newName', reason: 'required' });
+      var key = L.normalize(from);
+      var count = 0;
+      state.books.forEach(function (b) {
+        if (L.normalize(b.series) !== key || b.series === to) return;
+        var n = copy(b);
+        n.series = to;
+        touch(n, ctx);
+        out.updates.push(n);
+        count++;
+      });
+      if (!count) {
+        if (!state.books.some(function (b) { return L.normalize(b.series) === key; })) fail('NOT_FOUND');
+        return;
+      }
+      out.logs.push(logEntry(ctx, 'edit', null, { kind: 'series', value: from }, { kind: 'series', value: to, books: count }));
     },
 
     addValue: function (state, p, ctx, out) {
