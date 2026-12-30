@@ -1708,6 +1708,152 @@
     };
   }
 
+  // ---------- missing volumes ----------
+
+  var missDismissed = {}; // key -> { label }
+  var missView = 'missing';
+  var missFilter = '';
+  var missData = [];
+  var missChain = Promise.resolve();
+  var missPending = 0;
+
+  /** Decisions travel in the background, in order; the screen already shows the result. A failure reloads them. */
+  function missSend(payload) {
+    missPending++;
+    var run = missChain.then(function () { return authed('setFinding', payload); });
+    missChain = run.then(function () {}, function () {});
+    run.then(function () { missPending--; }, async function (e) {
+      missPending--;
+      toast(errorText(e), true);
+      try {
+        var r = await authed('listFindings', { kind: 'missing' });
+        missSetDismissed(r.items);
+        if ($('missList')) missRender();
+      } catch (e2) { /* the next open reloads them */ }
+    });
+  }
+
+  function missSetDismissed(items) {
+    missDismissed = {};
+    items.forEach(function (f) { if (f.kind === 'missing' && f.status === 'dismissed') missDismissed[f.key] = { label: f.label }; });
+  }
+
+  function missCompute() {
+    var wanted = tbrItems.filter(function (x) { return x.status === 'active'; });
+    missData = Logic.missingVolumes(state.books, missDismissed, wanted);
+  }
+
+  function missRender() {
+    missCompute();
+    var q = Logic.normalize(missFilter);
+    var shown = missData.filter(function (s) { return !q || s.key.indexOf(q) !== -1; });
+    var total = missData.reduce(function (n, s) { return n + s.missing.length; }, 0);
+    var gone = Object.keys(missDismissed);
+    $('missTabMissing').textContent = 'חסרים (' + total + ')';
+    $('missTabDismissed').textContent = 'לא רלוונטי (' + gone.length + ')';
+    $('missTabMissing').setAttribute('aria-pressed', missView === 'missing');
+    $('missTabDismissed').setAttribute('aria-pressed', missView === 'dismissed');
+    $('missFilter').classList.toggle('hidden', missView !== 'missing');
+    var html = '';
+    if (missView === 'dismissed') {
+      html = gone.length
+        ? '<ul class="space-y-2">' + gone.sort().map(function (k) {
+            return '<li class="bg-white border border-parchment-300 rounded-2xl p-3 flex items-center gap-3" data-mkey="' + esc(k) + '">' +
+              '<div class="flex-1 min-w-0 break-words font-bold">' + esc(missDismissed[k].label || k) + '</div>' +
+              '<button data-do="undo" class="btn-secondary text-sm shrink-0">החזר לסריקה</button></li>';
+          }).join('') + '</ul>'
+        : '<p class="text-base text-slate-600 text-center py-6">עוד לא סומן שום כרך כלא רלוונטי.</p>';
+    } else {
+      var withMissing = shown.filter(function (s) { return s.missing.length; });
+      var withUnknown = shown.filter(function (s) { return s.unknown.length; });
+      if (!withMissing.length && !withUnknown.length) {
+        html = '<p class="text-base text-slate-600 text-center py-6">' + (q ? 'לא נמצאה סדרה כזו עם חסרים.' : 'לא נמצאו כרכים חסרים. כל הסדרות שיש בהן מספרי כרכים שלמות עד הכרך הגבוה ביותר.') + '</p>';
+      }
+      html += withMissing.map(function (s) {
+        return '<section class="bg-white border border-parchment-300 rounded-2xl p-3 mb-3" data-skey="' + esc(s.key) + '">' +
+          '<div class="font-bold text-lg break-words">' + esc(s.name) + '</div>' +
+          (s.author ? '<div class="text-sm text-slate-600 break-words">' + esc(s.author) + '</div>' : '') +
+          '<div class="text-sm text-slate-600 mb-2">יש בספרייה: ' + esc(s.have.join(', ')) + '</div>' +
+          s.missing.map(function (n) {
+            return '<div class="grid grid-cols-[3rem_1fr_1fr] items-center gap-2 py-1.5 border-t border-parchment-200" data-vol="' + n + '">' +
+              '<div class="font-bold">כרך ' + n + '</div>' +
+              '<button data-do="tbr" class="btn-primary text-sm !px-0.5 min-w-0 whitespace-nowrap">הוסף ל-TBR</button>' +
+              '<button data-do="dismiss" class="btn-secondary text-sm !px-0.5 min-w-0 whitespace-nowrap">לא רלוונטי</button></div>';
+          }).join('') + '</section>';
+      }).join('');
+      if (withUnknown.length) {
+        html += '<h3 class="font-extrabold text-library-900 mt-4 mb-1">כרך לא ידוע</h3>' +
+          '<p class="text-sm text-slate-600 mb-2">ספרים בסדרה שאין להם מספר כרך, ולכן אי אפשר לדעת מה חסר סביבם. אפשר להשלים את המספר בעריכת הספר או במסך "סדרות".</p>' +
+          withUnknown.map(function (s) {
+            return '<section class="bg-white border border-parchment-300 rounded-2xl p-3 mb-2">' +
+              '<div class="font-bold break-words">' + esc(s.name) + '</div>' +
+              '<ul class="text-sm text-slate-700 list-disc pr-5">' + s.unknown.map(function (u) { return '<li class="break-words">' + esc(u.title) + '</li>'; }).join('') + '</ul></section>';
+          }).join('');
+      }
+    }
+    $('missList').innerHTML = html;
+  }
+
+  async function openMissing() {
+    openPanel('חסרים בסדרות');
+    var body = $('panelBody');
+    try {
+      var both = await Promise.all([authed('listFindings', { kind: 'missing' }), authed('listTbr')]);
+      missSetDismissed(both[0].items);
+      if (!tbrPending) { tbrItems = both[1].items; tbrLoaded = true; }
+    } catch (e) {
+      body.innerHTML = '<p class="text-sm text-red-700 font-bold">' + esc(errorText(e)) + '</p>';
+      return;
+    }
+    missView = 'missing';
+    missFilter = '';
+    $('panelDialog').classList.add('tbr-fixed'); // tabs and search stay put, only the list scrolls
+    body.innerHTML =
+      '<div class="flex gap-2 mb-2" role="group" aria-label="תצוגה">' +
+        '<button id="missTabMissing" data-view="missing" class="btn-secondary flex-1 text-sm" aria-pressed="true"></button>' +
+        '<button id="missTabDismissed" data-view="dismissed" class="btn-secondary flex-1 text-sm" aria-pressed="false"></button></div>' +
+      '<input id="missFilter" class="field mb-3" placeholder="חיפוש סדרה" aria-label="חיפוש סדרה" autocomplete="off" />' +
+      '<div id="missList" class="min-h-0"></div>';
+    missRender();
+    $('missFilter').oninput = function () { missFilter = this.value; missRender(); };
+    body.onchange = null;
+    body.oninput = null;
+    body.onclick = function (ev) {
+      var view = ev.target.closest('[data-view]');
+      if (view) { missView = view.dataset.view; missRender(); return; }
+      var btn = ev.target.closest('[data-do]');
+      if (!btn) return;
+      var what = btn.dataset.do;
+      if (what === 'undo') {
+        var key = btn.closest('[data-mkey]').dataset.mkey;
+        var label = (missDismissed[key] || {}).label || '';
+        delete missDismissed[key];
+        missSend({ kind: 'missing', key: key, label: label, status: '' });
+        missRender();
+        toast('הכרך חזר לסריקה');
+        return;
+      }
+      var card = btn.closest('[data-skey]'), row = btn.closest('[data-vol]');
+      var s = card && missData.filter(function (x) { return x.key === card.dataset.skey; })[0];
+      if (!s || !row) return;
+      var n = row.dataset.vol;
+      var label2 = s.name + ', כרך ' + n;
+      if (what === 'dismiss') {
+        missDismissed[Logic.missingKey(s.name, n)] = { label: label2 };
+        missSend({ kind: 'missing', key: Logic.missingKey(s.name, n), label: label2, status: 'dismissed' });
+        missRender();
+        toast('סומן כלא רלוונטי. הוא לא יופיע בסריקות הבאות.');
+      } else if (what === 'tbr') {
+        var id = crypto.randomUUID();
+        var p = { title: label2, author: s.author, series: s.name, volume: n, note: 'נוסף מסריקת חסרים. אפשר להשלים את שם הספר.' };
+        tbrItems.push(Object.assign({ id: id, addedAt: new Date().toISOString(), addedBy: (state.user && state.user.name) || '', status: 'active' }, p));
+        tbrSend('saveTbr', Object.assign({ id: id, create: true }, p));
+        missRender();
+        toast('נוסף ל-TBR. אפשר להשלים שם ספר ברשימה.');
+      }
+    };
+  }
+
   // ---------- CSV ----------
 
   function exportCsv() {
@@ -1963,6 +2109,7 @@
   $('listsBtn').addEventListener('click', openLists);
   $('seriesBtn').addEventListener('click', openSeries);
   $('tbrBtn').addEventListener('click', openTbr);
+  $('missBtn').addEventListener('click', openMissing);
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && $('panelDialog').open && $('tbrList')) tbrReload(false);
   });

@@ -172,6 +172,7 @@
       return Object.assign({ id: 'seed' + i, addedAt: '2026-01-01T00:00:00.000Z', status: 'active', author: '', series: '', volume: '', note: '' }, x);
     });
     window.__mockTbr = tbr; // lets the browser tests change the list "from outside"
+    var findings = [];
     var tbrLive = function () { return { items: tbr.filter(function (x) { return !x.deleted; }).map(function (x) { return Object.assign({}, x); }) }; };
     var tbrHasActive = function (title, author, skipId) {
       var key = Logic.normalize(title) + '|' + Logic.normalize(author);
@@ -282,6 +283,17 @@
           }
           return { ok: true };
         }
+        if (action === 'listFindings') {
+          return { items: findings.filter(function (x) { return !payload || !payload.kind || x.kind === payload.kind; }).map(function (x) { return Object.assign({}, x); }) };
+        }
+        if (action === 'setFinding') {
+          var fp = payload || {};
+          if (['missing', 'future', 'recommend', 'related'].indexOf(fp.kind) === -1 || typeof fp.key !== 'string' || !fp.key.trim() ||
+              ['', 'dismissed', 'tbr', 'new'].indexOf(fp.status) === -1) throw apiError('VALIDATION');
+          findings = findings.filter(function (x) { return !(x.kind === fp.kind && x.key === fp.key); });
+          if (fp.status) findings.push({ kind: fp.kind, key: fp.key, label: String(fp.label || ''), status: fp.status, by: user.name, at: new Date().toISOString() });
+          return { items: findings.filter(function (x) { return x.kind === fp.kind; }) };
+        }
         if (action === 'getSeriesStatus') return { status: Object.keys(seriesStatus).map(function (k) { return seriesStatus[k]; }) };
         if (action === 'setSeriesStatus') {
           var sname = payload && typeof payload.name === 'string' ? payload.name.replace(/\s+/g, ' ').trim() : '';
@@ -304,6 +316,15 @@
             var target = seriesStatus[Logic.normalize(to)];
             delete seriesStatus[from];
             seriesStatus[Logic.normalize(to)] = { name: to, status: (target && target.status === 'done') || old.status === 'done' ? 'done' : old.status };
+          }
+          var fromP = from + '|', toP = Logic.normalize(to) + '|';
+          if (fromP !== toP) {
+            findings.slice().forEach(function (f) {
+              if (f.kind !== 'missing' || f.key.indexOf(fromP) !== 0) return;
+              var vol = f.key.slice(fromP.length), nk = toP + vol;
+              findings = findings.filter(function (x) { return x !== f; });
+              if (!findings.some(function (x) { return x.kind === 'missing' && x.key === nk; })) findings.push(Object.assign({}, f, { key: nk, label: to + ', כרך ' + vol }));
+            });
           }
         }
         out.inserts.forEach(function (b) { unread.add(b.id); });

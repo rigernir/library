@@ -230,6 +230,47 @@ var Logic = (function () {
     }).sort(function (a, b) { return compareText(a.name, b.name); });
   }
 
+  /** The key a missing volume is remembered by (dismissed / already on the TBR list): series without punctuation + volume. */
+  function missingKey(series, volume) {
+    return normalize(series) + '|' + str(volume).trim();
+  }
+
+  /**
+   * Volumes the library lacks: in each series, every whole number from 1 up to the highest owned volume
+   * that is not owned. Volumes after the highest are not "missing" (we do not know whether the series goes on).
+   * unknown: books of the series with no numeric volume, listed apart.
+   * dismissed: Set/object of missingKey values to leave out; wanted: [{series, volume}] already on the TBR list.
+   * Series with nothing to report are left out.
+   */
+  function missingVolumes(books, dismissed, wanted) {
+    var skip = {};
+    var add = function (k) { skip[k] = true; };
+    if (dismissed) (typeof dismissed.forEach === 'function' ? dismissed : Object.keys(dismissed)).forEach(add);
+    (wanted || []).forEach(function (w) {
+      var n = volumeNumber(w.volume);
+      if (n !== null) add(missingKey(w.series, String(n)));
+    });
+    var out = [];
+    seriesIndex(books).forEach(function (s) {
+      var have = {};
+      s.volumes.forEach(function (n) { have[n] = true; });
+      var missing = [];
+      for (var i = 1; i < Math.floor(s.max || 0) + 1; i++) {
+        if (!have[i] && !skip[missingKey(s.name, String(i))]) missing.push(i);
+      }
+      var unknown = [];
+      if (s.unknown) {
+        books.forEach(function (b) {
+          if (normalize(b.series) === s.key && volumeNumber(b.volume) === null) unknown.push({ id: b.id, title: str(b.title) });
+        });
+      }
+      if (missing.length || unknown.length) {
+        out.push({ key: s.key, name: s.name, author: s.authors[0] || '', have: s.volumes, missing: missing, unknown: unknown });
+      }
+    });
+    return out;
+  }
+
   /** The spelling the library already uses for this series (ignoring case and punctuation), else the name as given. */
   function canonicalSeries(books, name) {
     var key = normalize(name);
@@ -372,6 +413,8 @@ var Logic = (function () {
   return {
     volumeNumber: volumeNumber,
     seriesIndex: seriesIndex,
+    missingKey: missingKey,
+    missingVolumes: missingVolumes,
     canonicalSeries: canonicalSeries,
     suggestSeries: suggestSeries,
     suggestSeriesGroups: suggestSeriesGroups,
