@@ -86,8 +86,12 @@
       case 'BUSY': return 'השרת עסוק כרגע. נסו שוב בעוד כמה שניות.';
       case 'EXISTS': return 'הערך הזה כבר קיים ברשימה.';
       case 'NO_KEY': return 'חסר מפתח Google Books בהגדרות הסקריפט. ההוראות ב-SETUP.md, חלק 10.';
-      case 'QUOTA': return 'חרגנו ממכסת החיפושים של Google Books להיום. נסו שוב מחר.';
-      case 'SEARCH_FAILED': return 'החיפוש נכשל. נסו שוב בעוד רגע.';
+      case 'QUOTA': return 'חרגנו ממכסת החיפושים של Google Books (להיום, או לדקה הנוכחית). נסו שוב בעוד זמן מה.';
+      case 'API_DISABLED': return 'Books API לא מופעל בפרויקט של המפתח. ב-Google Cloud: APIs & Services ← Library ← Books API ← Enable.';
+      case 'KEY_RESTRICTED': return 'המפתח מוגבל (לפי אתר, כתובת או API אחר) ולכן נדחה. ב-Credentials: Application restrictions: None, ו-API restrictions: Books API בלבד.';
+      case 'BAD_KEY': return 'המפתח לא תקין. ודאו שהועתק במלואו לערך BOOKS_API_KEY בהגדרות הסקריפט.';
+      case 'KEY_REJECTED': return 'Google דחתה את הבקשה. בדקו ב-Cloud ש-Books API מופעל ושהמפתח שייך לאותו פרויקט ולא מוגבל.' + (d.google ? '\nGoogle כתבה: ' + d.google : '');
+      case 'SEARCH_FAILED': return 'החיפוש נכשל. נסו שוב בעוד רגע.' + (d.google ? '\nGoogle כתבה: ' + d.google : '');
       case 'IN_USE': return 'הערך נמצא בשימוש ב-' + d.count + ' ספרים.';
       case 'NOT_MIGRATED': return 'הגיליון עדיין לא הוכן (צריך להריץ migrate).';
       case 'NO_SEED': return 'חסר הקובץ dev/seed.csv של מצב הפיתוח.';
@@ -1957,7 +1961,7 @@
     $('futCheckAll').textContent = futAll ? 'עצור' : 'בדוק את כולן';
     $('futNote').classList.toggle('hidden', !futNote.text);
     $('futNote').textContent = futNote.text;
-    $('futNote').className = (futNote.text ? '' : 'hidden ') + 'text-sm mb-2 ' + (futNote.error ? 'text-red-700 font-bold' : 'text-slate-600');
+    $('futNote').className = (futNote.text ? '' : 'hidden ') + 'text-sm mb-2 whitespace-pre-line break-words ' + (futNote.error ? 'text-red-700 font-bold' : 'text-slate-600');
     var html;
     if (futView === 'gone') {
       html = gone.length ? gone.map(function (r) {
@@ -1991,6 +1995,8 @@
     }
   }
   var futStopCode = '';
+  // Problems with the key or the quota: the next series would fail the same way.
+  var FUT_STOP_CODES = ['NO_KEY', 'QUOTA', 'API_DISABLED', 'KEY_RESTRICTED', 'BAD_KEY', 'KEY_REJECTED'];
 
   async function futCheckAll() {
     if (futAll) { futStop = true; return; }
@@ -2005,7 +2011,7 @@
       futNote = { text: 'בודק ' + (i + 1) + ' מתוך ' + todo.length + '…', error: false };
       futRender();
       var okk = await futCheck(todo[i]);
-      if (okk) done++; else { failed++; if (futStopCode === 'NO_KEY' || futStopCode === 'QUOTA') break; }
+      if (okk) done++; else { failed++; if (FUT_STOP_CODES.indexOf(futStopCode) !== -1) break; }
     }
     futAll = false;
     if (!$('futList')) return;
