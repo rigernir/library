@@ -171,6 +171,7 @@
     var tbr = ((window.CONFIG && window.CONFIG.MOCK_TBR) || []).map(function (x, i) {
       return Object.assign({ id: 'seed' + i, addedAt: '2026-01-01T00:00:00.000Z', status: 'active', author: '', series: '', volume: '', note: '' }, x);
     });
+    window.__mockTbr = tbr; // lets the browser tests change the list "from outside"
     var tbrLive = function () { return { items: tbr.filter(function (x) { return !x.deleted; }).map(function (x) { return Object.assign({}, x); }) }; };
     var tbrHasActive = function (title, author, skipId) {
       var key = Logic.normalize(title) + '|' + Logic.normalize(author);

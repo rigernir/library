@@ -1477,6 +1477,35 @@
     tbrSend('setTbrStatus', { id: id, status: 'bought' });
   }
 
+  var tbrReloading = false;
+  var tbrPoll = 0;
+
+  function tbrSetStatus(text, retry) {
+    var el = $('tbrStatus');
+    if (!el) return;
+    el.classList.toggle('hidden', !text);
+    el.innerHTML = text ? esc(text) + (retry ? ' <button type="button" data-reload class="underline font-bold">נסו שוב</button>' : '') : '';
+  }
+
+  /**
+   * Asks the server for the current list, so changes made elsewhere (another editor, another device, the sheet)
+   * show up. Skipped while our own changes are still on their way: their answer brings the list anyway.
+   * quiet: no "updating" note, only a failure is shown.
+   */
+  function tbrReload(quiet) {
+    if (tbrReloading || tbrPending || !$('tbrList')) return;
+    tbrReloading = true;
+    if (!quiet) tbrSetStatus('מתעדכן מהגיליון…');
+    authed('listTbr').then(function (r) {
+      tbrReloading = false;
+      tbrSetStatus('');
+      if (!tbrPending) tbrSync(r.items);
+    }, function (e) {
+      tbrReloading = false;
+      tbrSetStatus('הרשימה לא התעדכנה: ' + errorText(e), true);
+    });
+  }
+
   function tbrSync(items) {
     tbrItems = items;
     if ($('panelDialog').open && $('tbrList')) tbrRefresh();
@@ -1566,6 +1595,7 @@
       '<div class="flex gap-2 mb-2" role="group" aria-label="תצוגה">' +
         '<button id="tbrTabActive" data-view="active" class="btn-secondary flex-1 text-sm" aria-pressed="true"></button>' +
         '<button id="tbrTabBought" data-view="bought" class="btn-secondary flex-1 text-sm" aria-pressed="false"></button></div>' +
+      '<p id="tbrStatus" class="hidden text-sm text-slate-600 mb-2" role="status"></p>' +
       '<div id="tbrWho"></div>' +
       '<form id="tbrForm" class="bg-white border border-parchment-300 rounded-2xl p-2.5 space-y-2 mb-3" novalidate>' +
         '<h3 id="tbrFormTitle" class="sr-only">הוספת ספר לרשימה</h3>' +
@@ -1589,9 +1619,13 @@
       tf.volume.focus();
     });
     tbrRefresh();
-    if (cached) {
-      authed('listTbr').then(function (r) { if (!tbrPending) tbrSync(r.items); }).catch(function () {});
-    }
+    // Every open asks again, and an open panel keeps asking while it is in view.
+    if (cached) tbrReload(false);
+    clearInterval(tbrPoll);
+    tbrPoll = setInterval(function () {
+      if (!$('panelDialog').open || !$('tbrList')) { clearInterval(tbrPoll); return; }
+      if (!document.hidden) tbrReload(true);
+    }, 20000);
     var showErr = function (t) { $('tbrError').textContent = t; $('tbrError').classList.remove('hidden'); };
     $('tbrForm').onsubmit = function (ev) {
       ev.preventDefault();
@@ -1625,6 +1659,7 @@
     body.onclick = async function (ev) {
       var view = ev.target.closest('[data-view]');
       if (view) { tbrView = view.dataset.view; tbrRefresh(); return; }
+      if (ev.target.closest('[data-reload]')) { tbrReload(false); return; }
       var who = ev.target.closest('[data-who]');
       if (who) {
         var n = who.dataset.who;
@@ -1928,6 +1963,9 @@
   $('listsBtn').addEventListener('click', openLists);
   $('seriesBtn').addEventListener('click', openSeries);
   $('tbrBtn').addEventListener('click', openTbr);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && $('panelDialog').open && $('tbrList')) tbrReload(false);
+  });
   // Editors usually open the list right after the menu: fetch it while they are looking for the item.
   $('menuBtn').addEventListener('click', function () {
     if (tbrLoaded || tbrFetching || !(state.user && state.user.isEditor)) return;
