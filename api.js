@@ -295,6 +295,15 @@
           if (fp.status) findings.push({ kind: fp.kind, key: fp.key, label: String(fp.label || ''), status: fp.status, by: user.name, at: new Date().toISOString(), details: prev ? prev.details : null });
           return { items: findings.filter(function (x) { return x.kind === fp.kind; }) };
         }
+        if (action === 'findByAuthor') {
+          // Stand-in for the Google Books search by author. MOCK_AUTHORS: { "author": [{ title, authors, language, published, link }] }.
+          var fa = payload && typeof payload.author === 'string' ? payload.author.trim() : '';
+          if (!fa) throw apiError('VALIDATION');
+          if (cfg.MOCK_NOKEY) throw apiError('NO_KEY');
+          var atable = cfg.MOCK_AUTHORS || {}, ahit = [];
+          Object.keys(atable).forEach(function (k) { if (Logic.normalize(k) === Logic.normalize(fa)) ahit = atable[k]; });
+          return { items: ahit.map(function (x) { return Object.assign({ subtitle: '', language: 'he', published: '', link: '' }, x); }) };
+        }
         if (action === 'checkFuture') {
           // Stand-in for the Google Books search. MOCK_FUTURE: { "series name": { state, title, date, url } }; MOCK_NOKEY simulates a missing key.
           var cp = payload || {};

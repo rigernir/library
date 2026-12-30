@@ -367,6 +367,75 @@ var Logic = (function () {
     return { state: published.length ? 'found' : 'upcoming', title: pool[0].title, date: pool[0].date, url: pool[0].url };
   }
 
+  // ---- Recommendations: books by the authors the library already has plenty of ----
+
+  /** Genres of the library with how many books each has, most books first. "Unknown" and empty are left out. */
+  function genreList(books) {
+    var counts = {}, names = {};
+    (books || []).forEach(function (b) {
+      var g = str(b.genre).replace(/\s+/g, ' ').trim();
+      var k = normalize(g);
+      if (!k || k === normalize('לא ידוע')) return;
+      counts[k] = (counts[k] || 0) + 1;
+      names[k] = names[k] || g;
+    });
+    return Object.keys(counts).map(function (k) { return { genre: names[k], count: counts[k] }; })
+      .sort(function (a, b) { return b.count - a.count || compareText(a.genre, b.genre); });
+  }
+
+  /** Authors with the most books in a genre: [{ author, count }], at most "limit", only those with 2 books or more. */
+  function topAuthors(books, genre, limit) {
+    var g = normalize(genre), counts = {}, names = {};
+    (books || []).forEach(function (b) {
+      var a = str(b.author).replace(/\s+/g, ' ').trim();
+      var k = normalize(a);
+      if (!k || normalize(b.genre) !== g) return;
+      counts[k] = (counts[k] || 0) + 1;
+      names[k] = names[k] || a;
+    });
+    return Object.keys(counts).filter(function (k) { return counts[k] >= 2; })
+      .map(function (k) { return { author: names[k], count: counts[k] }; })
+      .sort(function (a, b) { return b.count - a.count || compareText(a.author, b.author); })
+      .slice(0, limit || 8);
+  }
+
+  /** The key a recommendation is remembered by (dismissed / already on the TBR list): title and author without punctuation. */
+  function recommendKey(title, author) {
+    return normalize(title) + '|' + normalize(author);
+  }
+
+  /**
+   * Books from one search by author that are worth suggesting: Hebrew, really by that author, not already in the
+   * library, not on the TBR list, not marked "not relevant". items: [{ title, subtitle, authors, language, published, link }].
+   * dismissed: object keyed by recommendKey; wanted: [{ title }] on the TBR list. Newest first.
+   * Returns [{ key, title, author, date, url, out }]; "out" is true for a book that is not out yet.
+   */
+  function recommendFrom(items, author, books, dismissed, wanted, today) {
+    var want = normalize(author).split(' ').filter(function (w) { return w.length >= 2; });
+    if (!want.length) return [];
+    var owned = (books || []).map(function (b) { return normalize(b.title); }).filter(function (t) { return t.length >= 3; });
+    (wanted || []).forEach(function (w) { var t = normalize(w.title); if (t.length >= 3) owned.push(t); });
+    var year = str(today).slice(0, 4);
+    var seen = {}, out = [];
+    (items || []).forEach(function (it) {
+      if (!it || (it.language && it.language !== 'he')) return;
+      var title = str(it.title).replace(/\s+/g, ' ').trim();
+      var t = normalize(title);
+      if (t.length < 2 || seen[t]) return;
+      var by = normalize(it.authors);
+      if (!want.every(function (w) { return by.indexOf(w) !== -1; })) return;
+      if (dismissed && dismissed[recommendKey(title, author)]) return;
+      if (owned.some(function (o) { return o === t || (o.length >= 5 && t.indexOf(o) !== -1) || (t.length >= 5 && o.indexOf(t) !== -1); })) return;
+      seen[t] = true;
+      var date = str(it.published).trim();
+      var full10 = fullDate(date);
+      var notYet = date.length === 4 ? date > year : !!full10 && full10 > str(today);
+      out.push({ key: recommendKey(title, author), title: title, author: author, date: date, url: str(it.link), out: notYet, sort: full10 || date });
+    });
+    out.sort(function (a, b) { return a.sort < b.sort ? 1 : a.sort > b.sort ? -1 : 0; });
+    return out.map(function (x) { return { key: x.key, title: x.title, author: x.author, date: x.date, url: x.url, out: x.out }; });
+  }
+
   function titleWords(title) {
     return str(title).trim().split(/\s+/).filter(function (w) { return normalize(w); });
   }
@@ -456,6 +525,10 @@ var Logic = (function () {
     missingKey: missingKey,
     missingVolumes: missingVolumes,
     pickNextVolume: pickNextVolume,
+    genreList: genreList,
+    topAuthors: topAuthors,
+    recommendKey: recommendKey,
+    recommendFrom: recommendFrom,
     canonicalSeries: canonicalSeries,
     suggestSeries: suggestSeries,
     suggestSeriesGroups: suggestSeriesGroups,

@@ -1737,6 +1737,9 @@
         if (payload.kind === 'future') {
           futSetFindings(r.items);
           if ($('futList')) futRender();
+        } else if (payload.kind === 'recommend') {
+          recSetDismissed(r.items);
+          if ($('recList')) recRender();
         } else {
           missSetDismissed(r.items);
           if ($('missList')) missRender();
@@ -2085,6 +2088,190 @@
     };
   }
 
+  // ---------- recommendations (editors only) ----------
+  // The genre is chosen here; the authors with the most books in it are searched one by one in Google Books
+  // (Hebrew only) and what the library, the TBR list and the "not relevant" decisions do not have is suggested.
+
+  var recGenre = '';
+  var recView = 'open';
+  var recCache = {};      // normalized author -> items of the search (kept while the page is open)
+  var recDismissed = {};  // recommendKey -> { label }
+  var recBusy = false;
+  var recStop = false;
+  var recNote = { text: '', error: false };
+  var recStopCode = '';
+  var REC_AUTHORS = 8;    // authors searched per genre
+  var REC_PER_AUTHOR = 3; // suggestions kept from one author
+  var REC_TOTAL = 10;
+
+  function recSetDismissed(items) {
+    recDismissed = {};
+    items.forEach(function (f) { if (f.kind === 'recommend' && f.status === 'dismissed') recDismissed[f.key] = { label: f.label }; });
+  }
+
+  function recSend(payload) {
+    missSend(payload);
+  }
+
+  /** What is on offer now: for each searched author the books that are new to the library, at most ten in all. */
+  function recCompute() {
+    var wanted = tbrItems.filter(function (x) { return x.status === 'active'; });
+    var list = [];
+    Logic.topAuthors(state.books, recGenre, REC_AUTHORS).forEach(function (a) {
+      var items = recCache[Logic.normalize(a.author)];
+      if (!items) return;
+      Logic.recommendFrom(items, a.author, state.books, recDismissed, wanted, futToday()).slice(0, REC_PER_AUTHOR).forEach(function (r) {
+        list.push(Object.assign({ count: a.count }, r));
+      });
+    });
+    return list.slice(0, REC_TOTAL);
+  }
+
+  function recCard(r) {
+    var url = futSafeUrl(r.url);
+    var q = encodeURIComponent(r.title + ' ' + r.author);
+    return '<section class="bg-white border border-parchment-300 rounded-2xl p-3 mb-3 space-y-2" data-rkey="' + esc(r.key) + '">' +
+      '<div class="font-bold text-lg break-words">' + esc(r.title) + '</div>' +
+      '<div class="text-sm text-slate-600 break-words">' + esc(r.author + ' · יש לכם ' + r.count + ' ספרים שלו בז׳אנר ' + recGenre) + '</div>' +
+      (r.date ? '<div class="text-sm">' + (r.out ? 'צפוי לצאת ב-' : 'יצא ב-') + esc(r.date) + (url ? ' · <a class="underline font-bold" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">מקור</a>' : '') + '</div>'
+        : (url ? '<div class="text-sm"><a class="underline font-bold" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">מקור</a></div>' : '')) +
+      '<div class="grid grid-cols-2 gap-2 pt-1">' +
+        '<button data-do="tbr" class="btn-primary text-sm !px-1 min-w-0 whitespace-nowrap">הוסף ל-TBR</button>' +
+        '<button data-do="dismiss" class="btn-secondary text-sm !px-1 min-w-0">לא רלוונטי</button></div>' +
+      '<a class="underline text-sm min-h-[44px] inline-flex items-center" href="https://www.google.com/search?q=' + encodeURIComponent(q) + '" target="_blank" rel="noopener noreferrer">חיפוש בגוגל</a></section>';
+  }
+
+  function recRender() {
+    var genres = Logic.genreList(state.books);
+    var gone = Object.keys(recDismissed);
+    $('recTabOpen').textContent = 'המלצות';
+    $('recTabGone').textContent = 'לא רלוונטי (' + gone.length + ')';
+    $('recTabOpen').setAttribute('aria-pressed', recView === 'open');
+    $('recTabGone').setAttribute('aria-pressed', recView === 'gone');
+    $('recGenreBar').classList.toggle('hidden', recView !== 'open');
+    $('recGenre').innerHTML = '<option value="">בחרו ז׳אנר…</option>' + genres.map(function (g) {
+      return '<option value="' + esc(g.genre) + '"' + (g.genre === recGenre ? ' selected' : '') + '>' + esc(g.genre) + ' (' + g.count + ')</option>';
+    }).join('');
+    $('recGenre').disabled = recBusy;
+    $('recGo').textContent = recBusy ? 'עצור' : 'חפש המלצות';
+    $('recGo').disabled = !recGenre && !recBusy;
+    $('recNote').className = (recNote.text ? '' : 'hidden ') + 'text-sm mb-2 whitespace-pre-line break-words ' + (recNote.error ? 'text-red-700 font-bold' : 'text-slate-600');
+    $('recNote').textContent = recNote.text;
+    var html;
+    if (recView === 'gone') {
+      html = gone.length ? gone.map(function (k) {
+        return '<div class="bg-white border border-parchment-300 rounded-2xl p-3 mb-2 flex items-center gap-3" data-rkey="' + esc(k) + '">' +
+          '<div class="flex-1 min-w-0 break-words font-bold">' + esc(recDismissed[k].label || k) + '</div>' +
+          '<button data-do="undo" class="btn-secondary text-sm shrink-0">החזר</button></div>';
+      }).join('') : '<p class="text-base text-slate-600 text-center py-6">עוד לא סומן שום ספר כלא רלוונטי.</p>';
+    } else if (!recGenre) {
+      html = '<p class="text-base text-slate-600 text-center py-6">בחרו ז׳אנר, ונחפש ספרים בעברית של הסופרים שיש לכם הכי הרבה מהם בז׳אנר הזה.</p>';
+    } else {
+      var list = recCompute();
+      html = list.length ? list.map(recCard).join('') :
+        (recBusy ? '' : '<p class="text-base text-slate-600 text-center py-6">' + (Object.keys(recCache).length ? 'לא נמצאו ספרים חדשים של הסופרים האלה. Google Books מכיר רק חלק מהספרים בעברית, ולכן זו לא הוכחה שאין.' : 'לחצו "חפש המלצות".') + '</p>');
+    }
+    $('recList').innerHTML = html;
+  }
+
+  async function recRun() {
+    if (recBusy) { recStop = true; return; }
+    if (!recGenre) return;
+    var authors = Logic.topAuthors(state.books, recGenre, REC_AUTHORS);
+    if (!authors.length) {
+      recNote = { text: 'אין בז׳אנר הזה סופרים עם שני ספרים או יותר, ולכן אין לפי מה להמליץ.', error: false };
+      recRender();
+      return;
+    }
+    recBusy = true; recStop = false; recStopCode = ''; recNote = { text: '', error: false };
+    var genre = recGenre, failed = 0;
+    for (var i = 0; i < authors.length && !recStop && $('recList') && genre === recGenre; i++) {
+      var a = authors[i], k = Logic.normalize(a.author);
+      if (recCache[k]) continue;
+      recNote = { text: 'מחפש ' + (i + 1) + ' מתוך ' + authors.length + ': ' + a.author + '…', error: false };
+      recRender();
+      try {
+        var res = await authed('findByAuthor', { author: a.author });
+        recCache[k] = res.items || [];
+      } catch (e) {
+        failed++;
+        recNote = { text: a.author + ': ' + errorText(e), error: true };
+        if (FUT_STOP_CODES.indexOf(e.code) !== -1) break;
+      }
+    }
+    recBusy = false;
+    if (!$('recList')) return;
+    if (!failed) recNote = { text: recStop ? 'החיפוש נעצר.' : '', error: false };
+    recRender();
+  }
+
+  async function openRecommend() {
+    openPanel('המלצות');
+    var body = $('panelBody');
+    try {
+      var all = await Promise.all([authed('listFindings', { kind: 'recommend' }), authed('listTbr')]);
+      recSetDismissed(all[0].items);
+      if (!tbrPending) { tbrItems = all[1].items; tbrLoaded = true; }
+    } catch (e) {
+      body.innerHTML = '<p class="text-sm text-red-700 font-bold">' + esc(errorText(e)) + '</p>';
+      return;
+    }
+    recView = 'open'; recBusy = false; recStop = false; recNote = { text: '', error: false };
+    $('panelDialog').classList.add('tbr-fixed');
+    body.innerHTML =
+      '<div class="flex gap-2 mb-2" role="group" aria-label="תצוגה">' +
+        '<button id="recTabOpen" data-view="open" class="btn-secondary flex-1 text-sm" aria-pressed="true"></button>' +
+        '<button id="recTabGone" data-view="gone" class="btn-secondary flex-1 text-sm" aria-pressed="false"></button></div>' +
+      '<div id="recGenreBar" class="mb-2 flex gap-2"><select id="recGenre" aria-label="ז׳אנר" class="field flex-1 min-w-0"></select>' +
+        '<button id="recGo" data-do="go" class="btn-primary text-sm shrink-0 !px-3"></button></div>' +
+      '<p id="recNote" class="hidden text-sm mb-2" role="status"></p>' +
+      '<div id="recList" class="min-h-0"></div>';
+    recRender();
+    body.oninput = null;
+    body.onchange = function (ev) {
+      if (ev.target.id !== 'recGenre' || recBusy) return;
+      recGenre = ev.target.value;
+      recNote = { text: '', error: false };
+      recRender();
+    };
+    body.onclick = function (ev) {
+      var view = ev.target.closest('[data-view]');
+      if (view) { recView = view.dataset.view; recRender(); return; }
+      var btn = ev.target.closest('[data-do]');
+      if (!btn) return;
+      var what = btn.dataset.do;
+      if (what === 'go') { recRun(); return; }
+      var card = btn.closest('[data-rkey]');
+      var key = card && card.dataset.rkey;
+      if (!key) return;
+      if (what === 'undo') {
+        var label0 = recDismissed[key] && recDismissed[key].label;
+        delete recDismissed[key];
+        recSend({ kind: 'recommend', key: key, label: label0 || key, status: 'new' });
+        recRender();
+        toast('הספר חזר להמלצות');
+        return;
+      }
+      var r = recCompute().filter(function (x) { return x.key === key; })[0];
+      if (!r) return;
+      var label = r.title + ', ' + r.author;
+      if (what === 'dismiss') {
+        recDismissed[key] = { label: label };
+        recSend({ kind: 'recommend', key: key, label: label, status: 'dismissed' });
+        recRender();
+        toast('סומן כלא רלוונטי');
+      } else if (what === 'tbr') {
+        var id = crypto.randomUUID();
+        var p = { title: r.title, author: r.author, series: '', volume: '',
+          note: ('המלצה לפי ז׳אנר ' + recGenre + (r.date ? '. ' + (r.out ? 'צפוי לצאת ' : 'יצא ') + r.date : '') + (futSafeUrl(r.url) ? ': ' + r.url : '')).slice(0, 500) };
+        tbrItems.push(Object.assign({ id: id, addedAt: new Date().toISOString(), addedBy: (state.user && state.user.name) || '', status: 'active' }, p));
+        tbrSend('saveTbr', Object.assign({ id: id, create: true }, p));
+        recRender();
+        toast('נוסף ל-TBR');
+      }
+    };
+  }
+
   // ---------- CSV ----------
 
   function exportCsv() {
@@ -2341,7 +2528,11 @@
   $('seriesBtn').addEventListener('click', openSeries);
   $('tbrBtn').addEventListener('click', openTbr);
   $('missBtn').addEventListener('click', openMissing);
-  $('futureBtn').addEventListener('click', openFuture);
+  // "Future volumes" is hidden for now (waiting for answers from the catalogs). To show it again, add
+  // SHOW_FUTURE: true to config.js; the screen, the server and the data are all still in place.
+  if ((window.CONFIG || {}).SHOW_FUTURE === true) $('futureBtn').addEventListener('click', openFuture);
+  else $('futureBtn').remove();
+  $('recBtn').addEventListener('click', openRecommend);
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && $('panelDialog').open && $('tbrList')) tbrReload(false);
   });
