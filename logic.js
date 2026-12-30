@@ -327,6 +327,46 @@ var Logic = (function () {
     return normalize(name).length >= 2 ? { name: name, volume: volume } : null;
   }
 
+  /** "2026" / "2026-05" / "2026-05-17" -> comparable "YYYY-MM-DD" (a missing month or day counts as the first). */
+  function fullDate(d) {
+    var m = /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?/.exec(str(d).trim());
+    return m ? m[1] + '-' + (m[2] || '01') + '-' + (m[3] || '01') : '';
+  }
+
+  /**
+   * From book search results, picks the book that is volume `volume` of `series`.
+   * items: [{ title, subtitle, language, published, link, seriesNumber }]; today: "YYYY-MM-DD".
+   * A result counts when it is in Hebrew, the series name is in its title, and either the search engine says it is
+   * that number in the series or the title ends with that number ("הסיפור המושלם 3", "... כרך 3", "... חלק ג").
+   * Returns { state: 'found' | 'upcoming' | 'none', title, date, url }. A year alone that is this year counts as out.
+   * "none" only means this search found nothing: the book may still exist.
+   */
+  function pickNextVolume(items, series, volume, today) {
+    var key = normalize(series), want = String(volume);
+    var year = str(today).slice(0, 4);
+    var matches = [];
+    (items || []).forEach(function (it) {
+      if (!it || (it.language && it.language !== 'he')) return;
+      var full = [str(it.title), str(it.subtitle)].filter(Boolean).join(' ');
+      if (!key || normalize(full).indexOf(key) === -1) return;
+      var number = str(it.seriesNumber).trim() === want;
+      if (!number) {
+        var tn = titleNumber(it.title) || titleNumber(full);
+        number = !!tn && tn.volume === want && normalize(tn.name).indexOf(key) !== -1;
+      }
+      if (!number) return;
+      var date = str(it.published).trim();
+      var full10 = fullDate(date);
+      var out = date.length === 4 ? date > year : !!full10 && full10 > str(today);
+      matches.push({ out: out, date: date, sort: full10 || '9999', title: full, url: str(it.link) });
+    });
+    if (!matches.length) return { state: 'none', title: '', date: '', url: '' };
+    var published = matches.filter(function (m) { return !m.out; });
+    var pool = published.length ? published : matches;
+    pool.sort(function (a, b) { return a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0; });
+    return { state: published.length ? 'found' : 'upcoming', title: pool[0].title, date: pool[0].date, url: pool[0].url };
+  }
+
   function titleWords(title) {
     return str(title).trim().split(/\s+/).filter(function (w) { return normalize(w); });
   }
@@ -415,6 +455,7 @@ var Logic = (function () {
     seriesIndex: seriesIndex,
     missingKey: missingKey,
     missingVolumes: missingVolumes,
+    pickNextVolume: pickNextVolume,
     canonicalSeries: canonicalSeries,
     suggestSeries: suggestSeries,
     suggestSeriesGroups: suggestSeriesGroups,

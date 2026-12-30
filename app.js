@@ -85,6 +85,9 @@
       case 'NOT_FOUND': return 'הפריט כבר לא קיים. רעננו את הדף.';
       case 'BUSY': return 'השרת עסוק כרגע. נסו שוב בעוד כמה שניות.';
       case 'EXISTS': return 'הערך הזה כבר קיים ברשימה.';
+      case 'NO_KEY': return 'חסר מפתח Google Books בהגדרות הסקריפט. ההוראות ב-SETUP.md, חלק 10.';
+      case 'QUOTA': return 'חרגנו ממכסת החיפושים של Google Books להיום. נסו שוב מחר.';
+      case 'SEARCH_FAILED': return 'החיפוש נכשל. נסו שוב בעוד רגע.';
       case 'IN_USE': return 'הערך נמצא בשימוש ב-' + d.count + ' ספרים.';
       case 'NOT_MIGRATED': return 'הגיליון עדיין לא הוכן (צריך להריץ migrate).';
       case 'NO_SEED': return 'חסר הקובץ dev/seed.csv של מצב הפיתוח.';
@@ -1726,9 +1729,14 @@
       missPending--;
       toast(errorText(e), true);
       try {
-        var r = await authed('listFindings', { kind: 'missing' });
-        missSetDismissed(r.items);
-        if ($('missList')) missRender();
+        var r = await authed('listFindings', { kind: payload.kind });
+        if (payload.kind === 'future') {
+          futSetFindings(r.items);
+          if ($('futList')) futRender();
+        } else {
+          missSetDismissed(r.items);
+          if ($('missList')) missRender();
+        }
       } catch (e2) { /* the next open reloads them */ }
     });
   }
@@ -1850,6 +1858,223 @@
         tbrSend('saveTbr', Object.assign({ id: id, create: true }, p));
         missRender();
         toast('נוסף ל-TBR. אפשר להשלים שם ספר ברשימה.');
+      }
+    };
+  }
+
+  // ---------- future volumes ----------
+
+  var futFindings = {}; // key -> finding of kind "future"
+  var futView = 'open';
+  var futBusy = {};     // key -> true while a check is running
+  var futStop = false;  // "stop" pressed during check-all
+  var futAll = false;
+  var futNote = { text: '', error: false };
+
+  function futSetFindings(items) {
+    futFindings = {};
+    items.forEach(function (f) { if (f.kind === 'future') futFindings[f.key] = f; });
+  }
+
+  function futToday() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  /** Series that are still open and have numbered volumes, each with the volume that would come next. */
+  function futRows() {
+    var wanted = tbrItems.filter(function (x) { return x.status === 'active'; });
+    var wantedKeys = {};
+    wanted.forEach(function (w) {
+      var n = Logic.volumeNumber(w.volume);
+      if (n !== null) wantedKeys[Logic.missingKey(w.series, String(n))] = true;
+    });
+    return Logic.seriesIndex(state.books).filter(function (s) {
+      return s.max !== null && seriesStatus[s.key] !== 'done';
+    }).map(function (s) {
+      var next = Math.floor(s.max) + 1;
+      var key = Logic.missingKey(s.name, String(next));
+      return { s: s, next: next, key: key, f: futFindings[key] || null, wanted: !!wantedKeys[key] };
+    });
+  }
+
+  var FUT_STATE = {
+    found: ['יצא', 'bg-emerald-50 text-emerald-800 border-emerald-200'],
+    upcoming: ['צפוי לצאת', 'bg-sky-50 text-sky-800 border-sky-200'],
+    none: ['לא נמצא', 'bg-amber-50 text-amber-800 border-amber-200'],
+  };
+
+  function futSafeUrl(u) {
+    return /^https?:\/\//.test(u || '') ? u : '';
+  }
+
+  function futCard(r) {
+    var d = r.f && r.f.details;
+    var st = d && FUT_STATE[d.state];
+    var q = encodeURIComponent(r.s.name + ' כרך ' + r.next);
+    var stores = encodeURIComponent(r.s.name + ' כרך ' + r.next + ' site:steimatzky.co.il OR site:booknet.co.il OR site:e-vrit.co.il');
+    var lines = '';
+    if (futBusy[r.key]) {
+      lines = '<div class="text-sm text-slate-600 flex items-center gap-2"><span class="spinner !w-4 !h-4"></span>בודק…</div>';
+    } else if (st) {
+      var url = futSafeUrl(d.url);
+      lines = '<div class="flex flex-wrap items-center gap-2"><span class="px-2.5 py-1 rounded-lg text-sm font-bold border ' + st[1] + '">' + st[0] + (d.state === 'upcoming' && d.date ? ' ב-' + esc(d.date) : d.state === 'found' && d.date ? ' ב-' + esc(d.date) : '') + '</span>' +
+        '<span class="text-sm text-slate-600">נבדק ' + esc(d.checked || '') + '</span></div>' +
+        (d.title ? '<div class="text-sm break-words">' + esc(d.title) + (url ? ' · <a class="underline font-bold" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">מקור</a>' : '') + '</div>' : '') +
+        (d.state === 'none' ? '<div class="text-sm text-slate-600">לא נמצא בחיפוש הזה. הכיסוי של ספרים בעברית חלקי, אז זו לא הוכחה שהספר לא יצא.</div>' : '');
+    } else {
+      lines = '<div class="text-sm text-slate-600">טרם נבדק</div>';
+    }
+    var canWish = d && (d.state === 'found' || d.state === 'upcoming');
+    return '<section class="bg-white border border-parchment-300 rounded-2xl p-3 mb-3 space-y-2" data-fkey="' + esc(r.key) + '">' +
+      '<div class="font-bold text-lg break-words">' + esc(r.s.name) + '</div>' +
+      '<div class="text-sm text-slate-600 break-words">' + esc([r.s.authors[0], 'הכרך האחרון שיש: ' + r.s.max + ' · הבא: ' + r.next].filter(Boolean).join(' · ')) + '</div>' +
+      lines +
+      '<div class="grid grid-cols-2 gap-2 pt-1">' +
+        '<button data-do="check" class="btn-secondary text-sm !px-1 min-w-0' + (canWish ? '' : ' col-span-2') + '"' + (futBusy[r.key] ? ' disabled' : '') + '>בדוק</button>' +
+        (canWish ? '<button data-do="tbr" class="btn-primary text-sm !px-1 min-w-0 whitespace-nowrap">הוסף ל-TBR</button>' : '') +
+        '<button data-do="dismiss" class="btn-secondary text-sm !px-1 min-w-0">לא רלוונטי</button>' +
+        '<button data-do="done" class="btn-secondary text-sm !px-1 min-w-0">הסדרה הסתיימה</button></div>' +
+      '<div class="flex flex-wrap gap-x-4 gap-y-1 text-sm">' +
+        '<a class="underline min-h-[44px] inline-flex items-center" href="https://www.google.com/search?q=' + q + '" target="_blank" rel="noopener noreferrer">חיפוש בגוגל</a>' +
+        '<a class="underline min-h-[44px] inline-flex items-center" href="https://www.google.com/search?q=' + stores + '" target="_blank" rel="noopener noreferrer">חיפוש בחנויות</a></div></section>';
+  }
+
+  function futRender() {
+    var rows = futRows();
+    var open = rows.filter(function (r) { return !(r.f && r.f.status === 'dismissed') && !r.wanted; });
+    var gone = rows.filter(function (r) { return r.f && r.f.status === 'dismissed'; });
+    var rank = { found: 0, upcoming: 1 };
+    open.sort(function (a, b) {
+      var ra = a.f && a.f.details && rank[a.f.details.state] !== undefined ? rank[a.f.details.state] : (a.f ? 3 : 2);
+      var rb = b.f && b.f.details && rank[b.f.details.state] !== undefined ? rank[b.f.details.state] : (b.f ? 3 : 2);
+      return ra - rb;
+    });
+    $('futTabOpen').textContent = 'פתוחות (' + open.length + ')';
+    $('futTabGone').textContent = 'לא רלוונטי (' + gone.length + ')';
+    $('futTabOpen').setAttribute('aria-pressed', futView === 'open');
+    $('futTabGone').setAttribute('aria-pressed', futView === 'gone');
+    $('futBar').classList.toggle('hidden', futView !== 'open');
+    $('futCheckAll').textContent = futAll ? 'עצור' : 'בדוק את כולן';
+    $('futNote').classList.toggle('hidden', !futNote.text);
+    $('futNote').textContent = futNote.text;
+    $('futNote').className = (futNote.text ? '' : 'hidden ') + 'text-sm mb-2 ' + (futNote.error ? 'text-red-700 font-bold' : 'text-slate-600');
+    var html;
+    if (futView === 'gone') {
+      html = gone.length ? gone.map(function (r) {
+        return '<div class="bg-white border border-parchment-300 rounded-2xl p-3 mb-2 flex items-center gap-3" data-fkey="' + esc(r.key) + '">' +
+          '<div class="flex-1 min-w-0 break-words font-bold">' + esc(r.s.name) + ', כרך ' + r.next + '</div>' +
+          '<button data-do="undo" class="btn-secondary text-sm shrink-0">החזר</button></div>';
+      }).join('') : '<p class="text-base text-slate-600 text-center py-6">עוד לא סומן שום כרך כלא רלוונטי.</p>';
+    } else {
+      html = open.length ? open.map(futCard).join('') : '<p class="text-base text-slate-600 text-center py-6">אין סדרות פתוחות לבדיקה. סדרה שסומנה "הסתיימה" לא נבדקת, וגם סדרה שהכרך הבא שלה כבר ב-TBR.</p>';
+    }
+    $('futList').innerHTML = html;
+  }
+
+  /** One search. Resolves true when it worked; a failure is shown and resolves false. */
+  async function futCheck(r) {
+    if (futBusy[r.key]) return true;
+    futBusy[r.key] = true;
+    futRender();
+    try {
+      var res = await authed('checkFuture', { series: r.s.name, volume: String(r.next), author: r.s.authors[0] || '' });
+      futFindings[res.item.key] = res.item;
+      futNote = { text: '', error: false };
+      return true;
+    } catch (e) {
+      futNote = { text: r.s.name + ': ' + errorText(e), error: true };
+      futStopCode = e.code;
+      return false;
+    } finally {
+      delete futBusy[r.key];
+      if ($('futList')) futRender();
+    }
+  }
+  var futStopCode = '';
+
+  async function futCheckAll() {
+    if (futAll) { futStop = true; return; }
+    var todo = futRows().filter(function (r) {
+      return !(r.f && r.f.status === 'dismissed') && !r.wanted && !(r.f && r.f.details && r.f.details.checked === futToday());
+    });
+    if (!todo.length) { toast('כל הסדרות כבר נבדקו היום'); return; }
+    if (!(await confirmBox('בדיקת כל הסדרות', 'לבדוק ' + todo.length + ' סדרות? כל בדיקה לוקחת כמה שניות, ואפשר לעצור באמצע.', 'בדוק', false))) return;
+    futAll = true; futStop = false; futStopCode = '';
+    var done = 0, failed = 0;
+    for (var i = 0; i < todo.length && !futStop && $('futList'); i++) {
+      futNote = { text: 'בודק ' + (i + 1) + ' מתוך ' + todo.length + '…', error: false };
+      futRender();
+      var okk = await futCheck(todo[i]);
+      if (okk) done++; else { failed++; if (futStopCode === 'NO_KEY' || futStopCode === 'QUOTA') break; }
+    }
+    futAll = false;
+    if (!$('futList')) return;
+    if (!failed) futNote = { text: futStop ? 'נעצר אחרי ' + done + ' בדיקות.' : 'נבדקו ' + done + ' סדרות.', error: false };
+    futRender();
+  }
+
+  async function openFuture() {
+    openPanel('ספרים עתידיים בסדרות');
+    var body = $('panelBody');
+    try {
+      var all = await Promise.all([authed('listFindings', { kind: 'future' }), authed('listTbr'), authed('getSeriesStatus')]);
+      futSetFindings(all[0].items);
+      if (!tbrPending) { tbrItems = all[1].items; tbrLoaded = true; }
+      setSeriesStatusMap(all[2].status);
+    } catch (e) {
+      body.innerHTML = '<p class="text-sm text-red-700 font-bold">' + esc(errorText(e)) + '</p>';
+      return;
+    }
+    futView = 'open'; futBusy = {}; futAll = false; futStop = false; futNote = { text: '', error: false };
+    $('panelDialog').classList.add('tbr-fixed'); // tabs and the check-all bar stay put, only the list scrolls
+    body.innerHTML =
+      '<div class="flex gap-2 mb-2" role="group" aria-label="תצוגה">' +
+        '<button id="futTabOpen" data-view="open" class="btn-secondary flex-1 text-sm" aria-pressed="true"></button>' +
+        '<button id="futTabGone" data-view="gone" class="btn-secondary flex-1 text-sm" aria-pressed="false"></button></div>' +
+      '<div id="futBar" class="mb-2"><button id="futCheckAll" data-do="all" class="btn-primary w-full text-sm"></button></div>' +
+      '<p id="futNote" class="hidden text-sm mb-2" role="status"></p>' +
+      '<div id="futList" class="min-h-0"></div>';
+    futRender();
+    body.onchange = null;
+    body.oninput = null;
+    body.onclick = async function (ev) {
+      var view = ev.target.closest('[data-view]');
+      if (view) { futView = view.dataset.view; futRender(); return; }
+      var btn = ev.target.closest('[data-do]');
+      if (!btn) return;
+      var what = btn.dataset.do;
+      if (what === 'all') { futCheckAll(); return; }
+      var card = btn.closest('[data-fkey]');
+      var r = card && futRows().filter(function (x) { return x.key === card.dataset.fkey; })[0];
+      if (!r) return;
+      if (what === 'check') { futCheck(r); return; }
+      var label = r.s.name + ', כרך ' + r.next;
+      if (what === 'dismiss' || what === 'undo') {
+        var status = what === 'dismiss' ? 'dismissed' : 'new';
+        futFindings[r.key] = Object.assign({ kind: 'future', key: r.key, label: label, details: null }, futFindings[r.key] || {}, { status: status });
+        missSend({ kind: 'future', key: r.key, label: label, status: status });
+        futRender();
+        toast(what === 'dismiss' ? 'סומן כלא רלוונטי' : 'הכרך חזר לבדיקה');
+      } else if (what === 'done') {
+        if (!(await confirmBox('הסדרה הסתיימה', 'לסמן את "' + r.s.name + '" כסדרה שהסתיימה? היא לא תיבדק יותר. אפשר לשנות בחזרה במסך "סדרות".', 'סמן כהסתיימה', false))) return;
+        seriesStatus[r.s.key] = 'done';
+        futRender();
+        authed('setSeriesStatus', { name: r.s.name, status: 'done' }).catch(function (e) {
+          delete seriesStatus[r.s.key];
+          if ($('futList')) futRender();
+          toast(errorText(e), true);
+        });
+        toast('הסדרה סומנה כהסתיימה');
+      } else if (what === 'tbr') {
+        var d = r.f && r.f.details;
+        if (!d) return;
+        var id = crypto.randomUUID();
+        var p = { title: d.title || label, author: r.s.authors[0] || '', series: r.s.name, volume: String(r.next),
+          note: ((d.state === 'upcoming' ? 'צפוי לצאת ' : 'יצא ') + (d.date || '') + '. נמצא בחיפוש ברשת' + (futSafeUrl(d.url) ? ': ' + d.url : '')).slice(0, 500) };
+        tbrItems.push(Object.assign({ id: id, addedAt: new Date().toISOString(), addedBy: (state.user && state.user.name) || '', status: 'active' }, p));
+        tbrSend('saveTbr', Object.assign({ id: id, create: true }, p));
+        futRender();
+        toast('נוסף ל-TBR');
       }
     };
   }
@@ -2110,6 +2335,7 @@
   $('seriesBtn').addEventListener('click', openSeries);
   $('tbrBtn').addEventListener('click', openTbr);
   $('missBtn').addEventListener('click', openMissing);
+  $('futureBtn').addEventListener('click', openFuture);
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && $('panelDialog').open && $('tbrList')) tbrReload(false);
   });

@@ -290,9 +290,25 @@
           var fp = payload || {};
           if (['missing', 'future', 'recommend', 'related'].indexOf(fp.kind) === -1 || typeof fp.key !== 'string' || !fp.key.trim() ||
               ['', 'dismissed', 'tbr', 'new'].indexOf(fp.status) === -1) throw apiError('VALIDATION');
+          var prev = findings.filter(function (x) { return x.kind === fp.kind && x.key === fp.key; })[0];
           findings = findings.filter(function (x) { return !(x.kind === fp.kind && x.key === fp.key); });
-          if (fp.status) findings.push({ kind: fp.kind, key: fp.key, label: String(fp.label || ''), status: fp.status, by: user.name, at: new Date().toISOString() });
+          if (fp.status) findings.push({ kind: fp.kind, key: fp.key, label: String(fp.label || ''), status: fp.status, by: user.name, at: new Date().toISOString(), details: prev ? prev.details : null });
           return { items: findings.filter(function (x) { return x.kind === fp.kind; }) };
+        }
+        if (action === 'checkFuture') {
+          // Stand-in for the Google Books search. MOCK_FUTURE: { "series name": { state, title, date, url } }; MOCK_NOKEY simulates a missing key.
+          var cp = payload || {};
+          var cvol = Logic.volumeNumber(cp.volume);
+          if (typeof cp.series !== 'string' || !Logic.normalize(cp.series) || cvol === null || cvol < 1) throw apiError('VALIDATION');
+          if (cfg.MOCK_NOKEY) throw apiError('NO_KEY');
+          var table = cfg.MOCK_FUTURE || {}, hit = null;
+          Object.keys(table).forEach(function (k) { if (Logic.normalize(k) === Logic.normalize(cp.series)) hit = table[k]; });
+          var d = Object.assign({ state: 'none', title: '', date: '', url: '' }, hit || {}, { source: 'google-books', checked: new Date().toISOString().slice(0, 10) });
+          var ckey = Logic.missingKey(cp.series, String(cvol));
+          findings = findings.filter(function (x) { return !(x.kind === 'future' && x.key === ckey); });
+          var item = { kind: 'future', key: ckey, label: cp.series + ', כרך ' + cvol, status: 'new', by: user.name, at: new Date().toISOString(), details: d };
+          findings.push(item);
+          return { item: Object.assign({}, item) };
         }
         if (action === 'getSeriesStatus') return { status: Object.keys(seriesStatus).map(function (k) { return seriesStatus[k]; }) };
         if (action === 'setSeriesStatus') {
