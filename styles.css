@@ -25,6 +25,11 @@ dialog.sheet {
   box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.25);
 }
 dialog.sheet.wide { max-width: 40rem; }
+/* panel header stays visible while the body scrolls */
+.panel-head {
+  position: sticky; top: -1.25rem; z-index: 5; background: #FDFBF7;
+  margin: -1.25rem -1.25rem .75rem; padding: 1.25rem 1.25rem .75rem;
+}
 dialog.sheet::backdrop { background: rgb(15 23 42 / 0.6); }
 
 .lbl { display: block; font-size: .875rem; font-weight: 700; color: #334155; margin-bottom: .25rem; }

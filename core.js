@@ -255,7 +255,8 @@ var Core = (function () {
 
     /**
      * Sets series and volume on many books at once (the "complete series" screen).
-     * payload.items: [{ id, v, series, volume }]. Books whose values would not change are skipped.
+     * payload.items: [{ id, v, series, volume, title? }]. title is optional (fixes a typo while completing a series).
+     * Books whose values would not change are skipped.
      */
     setSeries: function (state, p, ctx, out) {
       var items = Array.isArray(p.items) ? p.items : null;
@@ -270,8 +271,11 @@ var Core = (function () {
         var volume = cleanText(it.volume, 'volume', 50);
         if (volume && !series) fail('VALIDATION', { field: 'series', reason: 'required' });
         if (series) series = L.canonicalSeries(state.books.concat(out.updates), series);
-        if (series === (old.series || '') && volume === (old.volume || '')) return;
+        var title = it.title === undefined ? old.title : cleanText(it.title, 'title');
+        if (!title) fail('VALIDATION', { field: 'title', reason: 'required' });
+        if (series === (old.series || '') && volume === (old.volume || '') && title === old.title) return;
         var book = copy(old);
+        book.title = title;
         book.series = series;
         book.volume = volume;
         touch(book, ctx);

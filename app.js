@@ -1271,19 +1271,20 @@
       return;
     }
     body.innerHTML = back +
-      '<p class="text-base text-slate-600 mb-3">ההצעות מבוססות על שמות הספרים והסופרים. עברו עליהן: אפשר לתקן שם סדרה או מספר כרך, ולהסיר ספר שלא שייך. מה שמסומן יישמר כשתלחצו "החל".</p>' +
+      '<p class="text-base text-slate-600 mb-3">ההצעות מבוססות על שמות הספרים והסופרים. עברו עליהן: אפשר לתקן שם סדרה או מספר כרך, ולהסיר ספר שלא שייך. בהתחלה שום דבר לא מסומן: סמנו את ההצעות התקינות (או "בחר הכל"). מה שמסומן יישמר כשתלחצו "החל".</p>' +
+      '<label class="flex items-center gap-3 min-h-[44px] font-bold text-base mb-2"><input type="checkbox" id="suggestAll" class="w-5 h-5" /> בחר הכל</label>' +
       '<ul class="space-y-3">' + groups.map(function (g, gi) {
         var kind = SUGGEST_KINDS[g.kind];
-        var on = g.kind !== 'prefix';
+        var on = false;
         return '<li class="bg-white border border-parchment-300 rounded-2xl p-3 space-y-2" data-group="' + gi + '">' +
           '<div class="flex flex-wrap items-center gap-2"><label class="inline-flex items-center justify-center min-h-[44px] min-w-[44px]"><input type="checkbox" data-group-check class="w-5 h-5" aria-label="כל הספרים של ההצעה"' + (on ? ' checked' : '') + ' /></label>' +
           '<input class="field flex-1 min-w-[10rem]" data-name value="' + esc(g.name) + '" maxlength="300" aria-label="שם הסדרה" />' +
           '<span class="px-2.5 py-1 rounded-lg text-sm font-bold border ' + kind[1] + '">' + kind[0] + '</span></div>' +
           (g.author ? '<div class="text-sm text-slate-600">' + esc(g.author) + '</div>' : '') +
           g.items.map(function (it, ii) {
-            return '<div class="flex items-center gap-2" data-item="' + ii + '"><label class="flex items-center gap-2 min-h-[44px] flex-1 min-w-0"><input type="checkbox" data-item-check class="w-5 h-5 shrink-0"' + (on ? ' checked' : '') + ' />' +
-              '<span class="min-w-0 break-words text-base">' + esc(it.title) + '</span></label>' +
-              '<input class="field !w-16 !px-2 text-center shrink-0" data-vol inputmode="decimal" maxlength="10" value="' + esc(it.volume) + '" placeholder="כרך" aria-label="כרך של ' + esc(it.title) + '" /></div>';
+            return '<div class="flex flex-wrap items-center gap-x-2" data-item="' + ii + '"><label class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] shrink-0"><input type="checkbox" data-item-check class="w-5 h-5"' + (on ? ' checked' : '') + ' aria-label="סמן את הספר" /></label>' +
+              '<input class="field !w-16 !px-2 text-center shrink-0" data-vol inputmode="decimal" maxlength="10" value="' + esc(it.volume) + '" placeholder="כרך" aria-label="כרך של ' + esc(it.title) + '" />' +
+              '<input class="field basis-full mt-1 mb-2" data-title maxlength="300" value="' + esc(it.title) + '" aria-label="שם הספר" /></div>';
           }).join('') + '</li>';
       }).join('') + '</ul>' +
       '<div class="sticky bottom-0 bg-parchment-50 pt-3 mt-3 border-t border-parchment-200"><button data-do="apply" class="btn-primary w-full"></button></div>';
@@ -1295,7 +1296,7 @@
         var name = li.querySelector('[data-name]').value.trim();
         li.querySelectorAll('[data-item]').forEach(function (row) {
           if (!row.querySelector('[data-item-check]').checked) return;
-          out.push({ group: li, id: g.items[Number(row.dataset.item)].id, series: name, volume: row.querySelector('[data-vol]').value.trim() });
+          out.push({ group: li, id: g.items[Number(row.dataset.item)].id, series: name, volume: row.querySelector('[data-vol]').value.trim(), title: row.querySelector('[data-title]').value.trim() });
         });
       });
       return out;
@@ -1305,11 +1306,31 @@
       applyBtn.textContent = n ? 'החל על ' + n + (n === 1 ? ' ספר' : ' ספרים') : 'לא נבחרו ספרים';
       applyBtn.disabled = !n;
     };
+    var syncChecks = function () {
+      var all = body.querySelector('#suggestAll');
+      var total = 0, on = 0;
+      body.querySelectorAll('[data-group]').forEach(function (li) {
+        var boxes = li.querySelectorAll('[data-item-check]');
+        var n = 0;
+        boxes.forEach(function (c) { if (c.checked) n++; });
+        var gc = li.querySelector('[data-group-check]');
+        gc.checked = n === boxes.length;
+        gc.indeterminate = n > 0 && n < boxes.length;
+        total += boxes.length;
+        on += n;
+      });
+      all.checked = total > 0 && on === total;
+      all.indeterminate = on > 0 && on < total;
+    };
     count();
     var busy = false;
     body.onchange = function (ev) {
+      if (ev.target.id === 'suggestAll') {
+        body.querySelectorAll('[data-item-check]').forEach(function (c) { c.checked = ev.target.checked; });
+      }
       var gc = ev.target.closest('[data-group-check]');
       if (gc) gc.closest('[data-group]').querySelectorAll('[data-item-check]').forEach(function (c) { c.checked = gc.checked; });
+      syncChecks();
       count();
     };
     body.oninput = count;
@@ -1324,13 +1345,17 @@
         empty.group.querySelector('[data-name]').focus();
         return;
       }
+      if (picked.some(function (p) { return !p.title; })) {
+        toast('חסר שם ספר', true);
+        return;
+      }
       busy = true;
       btn.disabled = true;
       try {
         for (var i = 0; i < picked.length; i += 200) {
           var items = picked.slice(i, i + 200).map(function (p) {
             var b = state.byId[p.id];
-            return { id: p.id, v: b ? b.v : '', series: p.series, volume: p.volume };
+            return { id: p.id, v: b ? b.v : '', series: p.series, volume: p.volume, title: p.title };
           });
           await write('setSeries', { items: items });
         }
