@@ -579,10 +579,11 @@
     select.value = value || '';
   }
 
-  function openBookForm(book, prefill) {
+  /** tbrId: the TBR wish this new book comes from. It moves to "bought" only when the book is saved. */
+  function openBookForm(book, prefill, tbrId) {
     var src = book || prefill || {};
     formSession++;
-    editing = book ? { id: book.id, v: book.v, base: book } : { id: crypto.randomUUID() };
+    editing = book ? { id: book.id, v: book.v, base: book } : { id: crypto.randomUUID(), tbrId: tbrId || '' };
     form.reset();
     closeSuggest();
     locationTouched = false;
@@ -676,6 +677,17 @@
       if (!answer) return false;
       payload.allow = (payload.allow || []).concat([level]);
       return saveWithDuplicateCheck(action, payload);
+    }
+  }
+
+  /** True when the local copy of the rules accepts the new book. A duplicate or an invalid value goes the slow way, which asks the user. */
+  async function canAddFast(p) {
+    if (!api.canCall()) return false;
+    try {
+      predict({ books: state.books, locations: state.locations, genres: state.genres }, 'add', p);
+      return true;
+    } catch (e) {
+      return false;
     }
   }
 
@@ -825,17 +837,31 @@
     if (btn.disabled) return;
     btn.disabled = true;
     var isEdit = !!editing.v;
+    var fromTbr = editing.tbrId || '';
     try {
       var result;
       if (isEdit && isQuickEdit(p)) {
         var base = editing.base;
         await writeFast('edit', p, 'העריכה של "' + base.title + '" לא נשמרה.', function (e) { return reopenFailedEdit(base, p, e); });
         result = 'saved';
+      } else if (!isEdit && (await canAddFast(p))) {
+        // The same rules run here first, so the book shows at once. The server stays the judge:
+        // if it finds a duplicate we could not see (e.g. in the recycle bin), the usual question appears then.
+        var title = p.title;
+        await writeFast('add', p, 'ההוספה של "' + title + '" לא נשמרה.', function (e) {
+          if (e.code !== 'DUPLICATE') return false;
+          saveWithDuplicateCheck('add', p).then(function (r) {
+            if (r) toast(r === 'restored' ? 'הספר שוחזר מסל המחזור' : 'הספר נוסף לספרייה');
+          }).catch(function (e2) { saveFailed('ההוספה של "' + title + '" לא נשמרה.\n' + errorText(e2)); });
+          return true;
+        });
+        result = 'saved';
       } else {
         result = await saveWithDuplicateCheck(isEdit ? 'edit' : 'add', p);
       }
       if (result) {
         $('bookDialog').close();
+        if (fromTbr) tbrBought(fromTbr);
         if (!isEdit) clearSearch();
         toast(result === 'restored' ? 'הספר שוחזר מסל המחזור' : isEdit ? 'השינויים נשמרו' : 'הספר נוסף לספרייה');
       }
@@ -939,6 +965,7 @@
   function openPanel(title) {
     $('panelTitle').textContent = title;
     $('panelBody').innerHTML = '<div class="py-8"><div class="spinner mx-auto"></div></div>';
+    $('panelDialog').classList.remove('tbr-fixed');
     if (!$('panelDialog').open) $('panelDialog').showModal();
   }
 
@@ -948,7 +975,8 @@
     var list;
     try {
       await chain;
-      list = await authed('listDeleted');
+      var both = await Promise.all([authed('listDeleted'), authed('listDeletedTbr')]);
+      list = both[0].concat(both[1].items.map(function (x) { return Object.assign({ kind: 'tbr' }, x); }));
     } catch (e) {
       body.innerHTML = '<p class="text-sm text-red-700 font-bold">' + esc(errorText(e)) + '</p>';
       return;
@@ -959,9 +987,10 @@
     }
     list.sort(function (a, b) { return String(b.deletedAt).localeCompare(String(a.deletedAt)); });
     body.innerHTML = '<ul class="space-y-2">' + list.map(function (b) {
+      var isTbr = b.kind === 'tbr';
       return '<li class="bg-white border border-parchment-300 rounded-2xl p-3" data-id="' + esc(b.id) + '">' +
-        '<div class="font-bold text-base break-words">' + esc(b.title) + '</div>' +
-        '<div class="text-sm text-slate-600">' + esc(b.author) + ' · ' + esc(b.location) + '</div>' +
+        '<div class="font-bold text-base break-words">' + (isTbr ? '<span class="inline-block ml-2 px-2 py-0.5 rounded-lg text-sm font-bold bg-sky-50 text-sky-800 border border-sky-200">TBR' + (b.status === 'bought' ? ': נקנה' : '') + '</span>' : '') + esc(b.title) + '</div>' +
+        '<div class="text-sm text-slate-600">' + esc(isTbr ? [b.author, b.series ? 'סדרה: ' + b.series + (b.volume ? ', כרך ' + b.volume : '') : ''].filter(Boolean).join(' · ') : b.author + ' · ' + b.location) + '</div>' +
         '<div class="text-sm text-slate-600 mt-1">נמחק ע״י ' + esc(b.deletedBy) + ' ב-' + esc(formatDateTime(b.deletedAt)) + '</div>' +
         '<div class="flex gap-3 mt-3"><button data-bin="restore" class="btn-secondary text-sm flex-1">שחזור</button>' +
         '<button data-bin="purge" class="btn-primary danger text-sm flex-1">מחיקה לצמיתות</button></div></li>';
@@ -972,6 +1001,24 @@
       var id = btn.closest('[data-id]').dataset.id;
       var book = list.filter(function (b) { return b.id === id; })[0];
       var action = btn.dataset.bin;
+      if (book.kind === 'tbr') {
+        if (action === 'purge' && !(await confirmBox('מחיקה לצמיתות', '"' + book.title + '" יימחק מהרשימה ולא יופיע יותר בסל המחזור.', 'מחק לצמיתות', true))) return;
+        btn.disabled = true;
+        try {
+          if (action === 'purge') {
+            await authed('purgeTbr', { id: id });
+            toast('נמחק לצמיתות');
+          } else {
+            tbrSync((await authed('restoreTbr', { id: id })).items);
+            toast('הוחזר לרשימת ה-TBR' + (book.status === 'bought' ? ' (בנקנו)' : ''));
+          }
+          openBin();
+        } catch (e) {
+          btn.disabled = false;
+          toast(e.code === 'DUPLICATE' ? 'כבר יש ברשימה ספר כזה. אי אפשר לשחזר כפילות.' : errorText(e), true);
+        }
+        return;
+      }
       if (action === 'purge' && !(await confirmBox('מחיקה לצמיתות', '"' + book.title + '" יימחק מהגיליון ולא יופיע יותר בסל המחזור.', 'מחק לצמיתות', true))) return;
       btn.disabled = true;
       try {
@@ -1396,6 +1443,45 @@
     }).join('') + '</ul>';
   }
 
+  function tbrFind(id) {
+    return tbrItems.filter(function (x) { return x.id === id; })[0];
+  }
+
+  /**
+   * The screen is updated first and the change travels in the background, one at a time and in order.
+   * The server's list replaces ours only when nothing else is still on its way. A failure puts the
+   * screen back to what the server has.
+   */
+  var tbrLoaded = false;
+  var tbrFetching = false;
+  var tbrChain = Promise.resolve();
+  var tbrPending = 0;
+  function tbrSend(action, payload) {
+    tbrPending++;
+    var run = tbrChain.then(function () { return authed(action, payload); });
+    tbrChain = run.then(function () {}, function () {});
+    run.then(function (res) {
+      tbrPending--;
+      if (!tbrPending && res && res.items) tbrSync(res.items);
+    }, async function (e) {
+      tbrPending--;
+      toast(e.code === 'DUPLICATE' ? 'הספר הזה כבר ברשימה.' : errorText(e), true);
+      try { tbrSync((await authed('listTbr')).items); } catch (e2) { /* the next open reloads the list */ }
+    });
+  }
+
+  /** The book from a TBR wish was saved: the wish moves to "bought". */
+  function tbrBought(id) {
+    var it = tbrFind(id);
+    if (it) it.status = 'bought';
+    tbrSend('setTbrStatus', { id: id, status: 'bought' });
+  }
+
+  function tbrSync(items) {
+    tbrItems = items;
+    if ($('panelDialog').open && $('tbrList')) tbrRefresh();
+  }
+
   function tbrFilterOn() {
     return Object.keys(tbrWho).length > 0;
   }
@@ -1425,10 +1511,10 @@
     var names = tbrAdders();
     Object.keys(tbrWho).forEach(function (n) { if (names.indexOf(n) === -1) delete tbrWho[n]; });
     if (!names.length) return '';
-    return '<div class="mb-3"><div class="lbl">הוסיפו (אפשר לבחור כמה)</div><div class="flex flex-wrap gap-2" role="group" aria-label="סינון לפי מי שהוסיף">' +
+    return '<div class="mb-2 flex flex-wrap items-center gap-2" role="group" aria-label="סינון לפי מי שהוסיף. אפשר לבחור כמה"><span class="text-sm font-bold text-slate-600">הוסיפו:</span>' +
       names.map(function (n) {
         return '<button type="button" data-who="' + esc(n) + '" class="btn-secondary text-sm" aria-pressed="' + (!!tbrWho[n]) + '">' + esc(n) + '</button>';
-      }).join('') + '</div></div>';
+      }).join('') + '</div>';
   }
 
   function tbrRefresh() {
@@ -1455,59 +1541,83 @@
   async function openTbr() {
     openPanel('TBR: רשימת קנייה');
     var body = $('panelBody');
-    try {
-      await chain;
-      tbrItems = (await authed('listTbr')).items;
-    } catch (e) {
-      body.innerHTML = '<p class="text-sm text-red-700 font-bold">' + esc(errorText(e)) + '</p>';
-      return;
+    // A list loaded earlier is shown at once and refreshed behind it; the first open waits for it.
+    var cached = tbrLoaded;
+    if (!cached) {
+      try {
+        tbrItems = (await authed('listTbr')).items;
+        tbrLoaded = true;
+      } catch (e) {
+        body.innerHTML = '<p class="text-sm text-red-700 font-bold">' + esc(errorText(e)) + '</p>';
+        return;
+      }
     }
     tbrView = 'active';
     tbrEditId = '';
+    $('panelDialog').classList.add('tbr-fixed'); // the form stays put, only the list scrolls
     var fld = function (name, label, extra) {
-      return '<div><label class="lbl" for="tbr_' + name + '">' + label + '</label><input id="tbr_' + name + '" name="' + name + '" class="field" maxlength="' + (name === 'note' ? 500 : 300) + '" ' + (extra || '') + ' /></div>';
+      return '<div><label class="sr-only" for="tbr_' + name + '">' + label + '</label><input id="tbr_' + name + '" name="' + name + '" class="field" maxlength="' + (name === 'note' ? 500 : 300) + '" placeholder="' + label + '" autocomplete="off" ' + (extra || '') + ' /></div>';
+    };
+    var combo = function (name, label, boxId, ariaLabel) {
+      return '<div class="relative min-w-0"><label class="sr-only" for="tbr_' + name + '">' + label + '</label><input id="tbr_' + name + '" name="' + name + '" class="field" maxlength="300" placeholder="' + label + '" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="' + boxId + '" />' +
+        '<ul id="' + boxId + '" role="listbox" aria-label="' + ariaLabel + '" class="hidden absolute inset-x-0 top-full mt-1 z-20 max-h-56 overflow-y-auto bg-white border border-[#94805A] rounded-xl shadow-lg p-1"></ul></div>';
     };
     body.innerHTML =
-      '<p class="text-base text-slate-600 mb-3">ספרים שרוצים לקנות ולקרוא בעתיד. הרשימה גלויה לעורכים בלבד. אחרי הקנייה לוחצים "נקנה", והספר עובר ללשונית "נקנו" ונפתח טופס הוספה לספרייה עם הפרטים.</p>' +
-      '<div class="flex gap-2 mb-3" role="group" aria-label="תצוגה">' +
+      '<div class="flex gap-2 mb-2" role="group" aria-label="תצוגה">' +
         '<button id="tbrTabActive" data-view="active" class="btn-secondary flex-1 text-sm" aria-pressed="true"></button>' +
         '<button id="tbrTabBought" data-view="bought" class="btn-secondary flex-1 text-sm" aria-pressed="false"></button></div>' +
       '<div id="tbrWho"></div>' +
-      '<form id="tbrForm" class="bg-white border border-parchment-300 rounded-2xl p-3 space-y-2.5 mb-4" novalidate>' +
-        '<h3 id="tbrFormTitle" class="font-extrabold text-library-900">הוספת ספר לרשימה</h3>' +
-        fld('title', 'שם הספר', 'required') + fld('author', 'סופר/ת') +
-        '<div class="flex gap-2"><div class="flex-[2] min-w-0"><label class="lbl" for="tbr_series">סדרה</label><input id="tbr_series" name="series" class="field" maxlength="300" /></div>' +
-        '<div class="w-24 shrink-0"><label class="lbl" for="tbr_volume">כרך</label><input id="tbr_volume" name="volume" class="field" inputmode="decimal" maxlength="50" /></div></div>' +
+      '<form id="tbrForm" class="bg-white border border-parchment-300 rounded-2xl p-2.5 space-y-2 mb-3" novalidate>' +
+        '<h3 id="tbrFormTitle" class="sr-only">הוספת ספר לרשימה</h3>' +
+        fld('title', 'שם הספר *', 'required') + combo('author', 'סופר/ת', 'tbrAuthorSuggest', 'סופרים קיימים') +
+        '<div class="flex gap-2">' + combo('series', 'סדרה', 'tbrSeriesSuggest', 'סדרות קיימות').replace('class="relative min-w-0"', 'class="relative min-w-0 flex-[2]"') +
+        '<div class="w-24 shrink-0"><label class="sr-only" for="tbr_volume">כרך</label><input id="tbr_volume" name="volume" class="field" inputmode="decimal" maxlength="50" placeholder="כרך" autocomplete="off" /></div></div>' +
         fld('note', 'הערה (לא חובה)') +
         '<p id="tbrError" class="hidden text-sm text-red-700 font-bold" role="alert"></p>' +
         '<div class="flex gap-2"><button id="tbrSave" type="submit" class="btn-primary flex-1">הוסף לרשימה</button><button id="tbrCancel" type="button" class="btn-secondary hidden">ביטול</button></div></form>' +
-      '<div id="tbrList"></div>';
+      '<div id="tbrList" class="min-h-0"></div>';
+    // Authors and series: the same suggestions as the add-book form, taken from the library.
+    var tf = $('tbrForm').elements;
+    suggestField(tf.author, $('tbrAuthorSuggest'), 'tbrAuthorOpt', function (text) {
+      return Logic.suggestAuthors(state.books, text, 6).map(function (x) { return { text: x.author, count: x.count, data: x }; });
+    }, function () {});
+    suggestField(tf.series, $('tbrSeriesSuggest'), 'tbrSeriesOpt', function (text) {
+      return Logic.suggestSeries(state.books, text, 6).map(function (x) { return { text: x.series, count: x.count, data: x }; });
+    }, function (it) {
+      if (!tf.author.value.trim() && it.data.author) tf.author.value = it.data.author;
+      if (!tf.volume.value.trim() && it.data.next) tf.volume.value = it.data.next;
+      tf.volume.focus();
+    });
     tbrRefresh();
-    var busy = false;
+    if (cached) {
+      authed('listTbr').then(function (r) { if (!tbrPending) tbrSync(r.items); }).catch(function () {});
+    }
     var showErr = function (t) { $('tbrError').textContent = t; $('tbrError').classList.remove('hidden'); };
-    $('tbrForm').onsubmit = async function (ev) {
+    $('tbrForm').onsubmit = function (ev) {
       ev.preventDefault();
-      if (busy) return;
       var f = $('tbrForm').elements;
-      var p = { title: f.title.value, author: f.author.value, series: f.series.value, volume: f.volume.value, note: f.note.value };
-      if (!p.title.trim()) { showErr('חסר שם הספר'); f.title.focus(); return; }
-      if (p.volume.trim() && !p.series.trim()) { showErr('כרך בלי סדרה: מלאו גם את שם הסדרה'); f.series.focus(); return; }
-      if (tbrEditId) p.id = tbrEditId;
-      busy = true;
-      $('tbrSave').disabled = true;
-      try {
-        tbrItems = (await authed('saveTbr', p)).items;
-        var edited = !!tbrEditId;
-        tbrResetForm();
-        tbrRefresh();
-        toast(edited ? 'השינויים נשמרו' : 'נוסף לרשימה');
-        if (!edited) f.title.focus();
-      } catch (e) {
-        showErr(e.code === 'DUPLICATE' ? 'הספר הזה כבר ברשימה.' : errorText(e));
-      } finally {
-        busy = false;
-        $('tbrSave').disabled = false;
+      var p = { title: f.title.value.trim(), author: f.author.value.trim(), series: f.series.value.trim(), volume: f.volume.value.trim(), note: f.note.value.trim() };
+      if (!p.title) { showErr('חסר שם הספר'); f.title.focus(); return; }
+      if (p.volume && !p.series) { showErr('כרך בלי סדרה: מלאו גם את שם הסדרה'); f.series.focus(); return; }
+      if (tbrEditId) {
+        var cur = tbrFind(tbrEditId);
+        if (cur) Object.assign(cur, p);
+        tbrSend('saveTbr', Object.assign({ id: tbrEditId }, p));
+        toast('השינויים נשמרו');
+      } else {
+        var key = Logic.normalize(p.title) + '|' + Logic.normalize(p.author);
+        if (tbrItems.some(function (x) { return x.status === 'active' && Logic.normalize(x.title) + '|' + Logic.normalize(x.author) === key; })) {
+          showErr('הספר הזה כבר ברשימה.');
+          return;
+        }
+        var id = crypto.randomUUID();
+        tbrItems.push(Object.assign({ id: id, addedAt: new Date().toISOString(), addedBy: (state.user && state.user.name) || '', status: 'active' }, p));
+        tbrSend('saveTbr', Object.assign({ id: id, create: true }, p));
+        toast('נוסף לרשימה');
+        f.title.focus();
       }
+      tbrResetForm();
+      tbrRefresh();
     };
     $('tbrCancel').onclick = tbrResetForm;
     body.onchange = null;
@@ -1525,9 +1635,9 @@
         return;
       }
       var btn = ev.target.closest('[data-do]');
-      if (!btn || busy) return;
+      if (!btn) return;
       var li = btn.closest('[data-id]');
-      var item = li && tbrItems.filter(function (x) { return x.id === li.dataset.id; })[0];
+      var item = li && tbrFind(li.dataset.id);
       if (!item) return;
       var what = btn.dataset.do;
       if (what === 'edit') {
@@ -1543,31 +1653,22 @@
         return;
       }
       if (what === 'delete') {
-        if (!(await confirmBox('מחיקה מהרשימה', 'למחוק את "' + item.title + '" מהרשימה לצמיתות?', 'מחק', true))) return;
-      }
-      busy = true;
-      btn.disabled = true;
-      try {
-        if (what === 'delete') {
-          tbrItems = (await authed('deleteTbr', { id: item.id })).items;
-          if (tbrEditId === item.id) tbrResetForm();
-          toast('נמחק מהרשימה');
-        } else if (what === 'restore') {
-          tbrItems = (await authed('setTbrStatus', { id: item.id, status: 'active' })).items;
-          toast('הוחזר לרשימה');
-        } else if (what === 'bought') {
-          tbrItems = (await authed('setTbrStatus', { id: item.id, status: 'bought' })).items;
-          $('panelDialog').close();
-          openBookForm(null, { title: item.title, author: item.author, series: item.series, volume: item.volume });
-          toast('סומן כנקנה. השלימו את הפרטים ושמרו. אם ביטלתם, הספר נמצא ב"נקנו".');
-          return;
-        }
+        if (!(await confirmBox('מחיקה מהרשימה', 'להעביר את "' + item.title + '" לסל המחזור? אפשר לשחזר אותו משם.', 'העבר לסל', true))) return;
+        tbrItems = tbrItems.filter(function (x) { return x.id !== item.id; });
+        if (tbrEditId === item.id) tbrResetForm();
+        tbrSend('deleteTbr', { id: item.id });
         tbrRefresh();
-      } catch (e) {
-        toast(errorText(e), true);
-        btn.disabled = false;
-      } finally {
-        busy = false;
+        toast('הועבר לסל המחזור');
+      } else if (what === 'restore') {
+        item.status = 'active';
+        tbrSend('setTbrStatus', { id: item.id, status: 'active' });
+        tbrRefresh();
+        toast('הוחזר לרשימה');
+      } else if (what === 'bought') {
+        // Nothing changes yet: the wish moves to "bought" only when the book is saved.
+        $('panelDialog').close();
+        openBookForm(null, { title: item.title, author: item.author, series: item.series, volume: item.volume }, item.id);
+        toast('השלימו את הפרטים ולחצו שמירה. הספר יעבור ל"נקנו" רק אחרי השמירה.');
       }
     };
   }
@@ -1827,6 +1928,12 @@
   $('listsBtn').addEventListener('click', openLists);
   $('seriesBtn').addEventListener('click', openSeries);
   $('tbrBtn').addEventListener('click', openTbr);
+  // Editors usually open the list right after the menu: fetch it while they are looking for the item.
+  $('menuBtn').addEventListener('click', function () {
+    if (tbrLoaded || tbrFetching || !(state.user && state.user.isEditor)) return;
+    tbrFetching = true;
+    authed('listTbr').then(function (r) { if (!tbrLoaded) { tbrItems = r.items; tbrLoaded = true; } }).catch(function () {}).then(function () { tbrFetching = false; });
+  });
   $('exportBtn').addEventListener('click', exportCsv);
   $('refreshBtn').addEventListener('click', function () { load('manual'); });
   $('retryBtn').addEventListener('click', function () { load(); });
