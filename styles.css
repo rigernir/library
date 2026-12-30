@@ -79,3 +79,4 @@ button:disabled { opacity: .5; cursor: default; }
 /* Visible keyboard focus everywhere: a dark ring with a white gap, white on the dark header. */
 :focus-visible { outline: 3px solid #1E293B !important; outline-offset: 2px; box-shadow: 0 0 0 2px #fff; }
 header :focus-visible { outline-color: #fff !important; box-shadow: 0 0 0 2px #1E293B; }
+#tbrTabActive[aria-pressed="true"], #tbrTabBought[aria-pressed="true"], #tbrWho [aria-pressed="true"] { background: #1E293B; color: #fff; }

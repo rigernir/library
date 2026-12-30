@@ -1370,6 +1370,208 @@
     };
   }
 
+  // ---------- TBR (to be read) ----------
+
+  var tbrItems = [];
+  var tbrView = 'active';
+  var tbrEditId = '';
+  var tbrWho = {}; // names picked in the "added by" filter; none picked = everyone
+
+  function tbrListHtml() {
+    var items = tbrFiltered().filter(function (x) { return x.status === tbrView; });
+    if (!items.length) {
+      return '<p class="text-base text-slate-600 text-center py-6">' + (tbrFilterOn() ? 'אין ספרים שהוסיפו העורכים שנבחרו.' : tbrView === 'active' ? 'הרשימה ריקה. הוסיפו ספר שתרצו לקנות.' : 'עוד לא סומן שום ספר כנקנה.') + '</p>';
+    }
+    return '<ul class="space-y-3">' + items.map(function (x) {
+      var meta = [x.author, x.series ? 'סדרה: ' + x.series + (x.volume ? ', כרך ' + x.volume : '') : ''].filter(Boolean).join(' · ');
+      var btns = tbrView === 'active'
+        ? '<button data-do="bought" class="btn-primary text-sm">נקנה</button><button data-do="edit" class="btn-secondary text-sm">עריכה</button>'
+        : '<button data-do="restore" class="btn-secondary text-sm">החזר לרשימה</button>';
+      return '<li class="bg-white border border-parchment-300 rounded-2xl p-3 space-y-2" data-id="' + esc(x.id) + '">' +
+        '<div class="font-bold text-lg break-words">' + esc(x.title) + '</div>' +
+        (meta ? '<div class="text-sm text-slate-600 break-words">' + esc(meta) + '</div>' : '') +
+        (x.note ? '<div class="text-sm text-slate-700 break-words">' + esc(x.note) + '</div>' : '') +
+        (x.addedBy ? '<div class="text-sm text-slate-600">נוסף על ידי ' + esc(x.addedBy) + '</div>' : '') +
+        '<div class="flex flex-wrap gap-2 pt-1">' + btns + '<button data-do="delete" class="btn-secondary text-sm text-red-800">מחיקה</button></div></li>';
+    }).join('') + '</ul>';
+  }
+
+  function tbrFilterOn() {
+    return Object.keys(tbrWho).length > 0;
+  }
+
+  function tbrFiltered() {
+    if (!tbrFilterOn()) return tbrItems;
+    return tbrItems.filter(function (x) { return tbrWho[x.addedBy]; });
+  }
+
+  function tbrCounts() {
+    var all = tbrFiltered();
+    var a = all.filter(function (x) { return x.status === 'active'; }).length;
+    return { active: a, bought: all.length - a };
+  }
+
+  /** The editors who added something, the signed-in one first. */
+  function tbrAdders() {
+    var seen = {};
+    tbrItems.forEach(function (x) { if (x.addedBy) seen[x.addedBy] = true; });
+    var me = state.user && state.user.name;
+    return Object.keys(seen).sort(function (a, b) {
+      return (b === me) - (a === me) || a.localeCompare(b, 'he');
+    });
+  }
+
+  function tbrWhoHtml() {
+    var names = tbrAdders();
+    Object.keys(tbrWho).forEach(function (n) { if (names.indexOf(n) === -1) delete tbrWho[n]; });
+    if (!names.length) return '';
+    return '<div class="mb-3"><div class="lbl">הוסיפו (אפשר לבחור כמה)</div><div class="flex flex-wrap gap-2" role="group" aria-label="סינון לפי מי שהוסיף">' +
+      names.map(function (n) {
+        return '<button type="button" data-who="' + esc(n) + '" class="btn-secondary text-sm" aria-pressed="' + (!!tbrWho[n]) + '">' + esc(n) + '</button>';
+      }).join('') + '</div></div>';
+  }
+
+  function tbrRefresh() {
+    var c = tbrCounts();
+    $('tbrTabActive').textContent = 'ברשימה (' + c.active + ')';
+    $('tbrTabBought').textContent = 'נקנו (' + c.bought + ')';
+    $('tbrTabActive').setAttribute('aria-pressed', tbrView === 'active');
+    $('tbrTabBought').setAttribute('aria-pressed', tbrView === 'bought');
+    $('tbrWho').innerHTML = tbrWhoHtml();
+    $('tbrForm').classList.toggle('hidden', tbrView !== 'active');
+    $('tbrList').innerHTML = tbrListHtml();
+  }
+
+  function tbrResetForm() {
+    tbrEditId = '';
+    var f = $('tbrForm');
+    f.reset();
+    $('tbrFormTitle').textContent = 'הוספת ספר לרשימה';
+    $('tbrSave').textContent = 'הוסף לרשימה';
+    $('tbrCancel').classList.add('hidden');
+    $('tbrError').classList.add('hidden');
+  }
+
+  async function openTbr() {
+    openPanel('TBR: רשימת קנייה');
+    var body = $('panelBody');
+    try {
+      await chain;
+      tbrItems = (await authed('listTbr')).items;
+    } catch (e) {
+      body.innerHTML = '<p class="text-sm text-red-700 font-bold">' + esc(errorText(e)) + '</p>';
+      return;
+    }
+    tbrView = 'active';
+    tbrEditId = '';
+    var fld = function (name, label, extra) {
+      return '<div><label class="lbl" for="tbr_' + name + '">' + label + '</label><input id="tbr_' + name + '" name="' + name + '" class="field" maxlength="' + (name === 'note' ? 500 : 300) + '" ' + (extra || '') + ' /></div>';
+    };
+    body.innerHTML =
+      '<p class="text-base text-slate-600 mb-3">ספרים שרוצים לקנות ולקרוא בעתיד. הרשימה גלויה לעורכים בלבד. אחרי הקנייה לוחצים "נקנה", והספר עובר ללשונית "נקנו" ונפתח טופס הוספה לספרייה עם הפרטים.</p>' +
+      '<div class="flex gap-2 mb-3" role="group" aria-label="תצוגה">' +
+        '<button id="tbrTabActive" data-view="active" class="btn-secondary flex-1 text-sm" aria-pressed="true"></button>' +
+        '<button id="tbrTabBought" data-view="bought" class="btn-secondary flex-1 text-sm" aria-pressed="false"></button></div>' +
+      '<div id="tbrWho"></div>' +
+      '<form id="tbrForm" class="bg-white border border-parchment-300 rounded-2xl p-3 space-y-2.5 mb-4" novalidate>' +
+        '<h3 id="tbrFormTitle" class="font-extrabold text-library-900">הוספת ספר לרשימה</h3>' +
+        fld('title', 'שם הספר', 'required') + fld('author', 'סופר/ת') +
+        '<div class="flex gap-2"><div class="flex-[2] min-w-0"><label class="lbl" for="tbr_series">סדרה</label><input id="tbr_series" name="series" class="field" maxlength="300" /></div>' +
+        '<div class="w-24 shrink-0"><label class="lbl" for="tbr_volume">כרך</label><input id="tbr_volume" name="volume" class="field" inputmode="decimal" maxlength="50" /></div></div>' +
+        fld('note', 'הערה (לא חובה)') +
+        '<p id="tbrError" class="hidden text-sm text-red-700 font-bold" role="alert"></p>' +
+        '<div class="flex gap-2"><button id="tbrSave" type="submit" class="btn-primary flex-1">הוסף לרשימה</button><button id="tbrCancel" type="button" class="btn-secondary hidden">ביטול</button></div></form>' +
+      '<div id="tbrList"></div>';
+    tbrRefresh();
+    var busy = false;
+    var showErr = function (t) { $('tbrError').textContent = t; $('tbrError').classList.remove('hidden'); };
+    $('tbrForm').onsubmit = async function (ev) {
+      ev.preventDefault();
+      if (busy) return;
+      var f = $('tbrForm').elements;
+      var p = { title: f.title.value, author: f.author.value, series: f.series.value, volume: f.volume.value, note: f.note.value };
+      if (!p.title.trim()) { showErr('חסר שם הספר'); f.title.focus(); return; }
+      if (p.volume.trim() && !p.series.trim()) { showErr('כרך בלי סדרה: מלאו גם את שם הסדרה'); f.series.focus(); return; }
+      if (tbrEditId) p.id = tbrEditId;
+      busy = true;
+      $('tbrSave').disabled = true;
+      try {
+        tbrItems = (await authed('saveTbr', p)).items;
+        var edited = !!tbrEditId;
+        tbrResetForm();
+        tbrRefresh();
+        toast(edited ? 'השינויים נשמרו' : 'נוסף לרשימה');
+        if (!edited) f.title.focus();
+      } catch (e) {
+        showErr(e.code === 'DUPLICATE' ? 'הספר הזה כבר ברשימה.' : errorText(e));
+      } finally {
+        busy = false;
+        $('tbrSave').disabled = false;
+      }
+    };
+    $('tbrCancel').onclick = tbrResetForm;
+    body.onchange = null;
+    body.oninput = null;
+    body.onclick = async function (ev) {
+      var view = ev.target.closest('[data-view]');
+      if (view) { tbrView = view.dataset.view; tbrRefresh(); return; }
+      var who = ev.target.closest('[data-who]');
+      if (who) {
+        var n = who.dataset.who;
+        if (tbrWho[n]) delete tbrWho[n]; else tbrWho[n] = true;
+        tbrRefresh();
+        var again = $('tbrWho').querySelector('[data-who="' + n.replace(/"/g, '\\"') + '"]');
+        if (again) again.focus();
+        return;
+      }
+      var btn = ev.target.closest('[data-do]');
+      if (!btn || busy) return;
+      var li = btn.closest('[data-id]');
+      var item = li && tbrItems.filter(function (x) { return x.id === li.dataset.id; })[0];
+      if (!item) return;
+      var what = btn.dataset.do;
+      if (what === 'edit') {
+        var f = $('tbrForm').elements;
+        ['title', 'author', 'series', 'volume', 'note'].forEach(function (k) { f[k].value = item[k] || ''; });
+        tbrEditId = item.id;
+        $('tbrFormTitle').textContent = 'עריכת ספר ברשימה';
+        $('tbrSave').textContent = 'שמירת שינויים';
+        $('tbrCancel').classList.remove('hidden');
+        $('tbrError').classList.add('hidden');
+        $('tbrForm').scrollIntoView({ block: 'nearest' });
+        f.title.focus();
+        return;
+      }
+      if (what === 'delete') {
+        if (!(await confirmBox('מחיקה מהרשימה', 'למחוק את "' + item.title + '" מהרשימה לצמיתות?', 'מחק', true))) return;
+      }
+      busy = true;
+      btn.disabled = true;
+      try {
+        if (what === 'delete') {
+          tbrItems = (await authed('deleteTbr', { id: item.id })).items;
+          if (tbrEditId === item.id) tbrResetForm();
+          toast('נמחק מהרשימה');
+        } else if (what === 'restore') {
+          tbrItems = (await authed('setTbrStatus', { id: item.id, status: 'active' })).items;
+          toast('הוחזר לרשימה');
+        } else if (what === 'bought') {
+          tbrItems = (await authed('setTbrStatus', { id: item.id, status: 'bought' })).items;
+          $('panelDialog').close();
+          openBookForm(null, { title: item.title, author: item.author, series: item.series, volume: item.volume });
+          toast('סומן כנקנה. השלימו את הפרטים ושמרו. אם ביטלתם, הספר נמצא ב"נקנו".');
+          return;
+        }
+        tbrRefresh();
+      } catch (e) {
+        toast(errorText(e), true);
+        btn.disabled = false;
+      } finally {
+        busy = false;
+      }
+    };
+  }
+
   // ---------- CSV ----------
 
   function exportCsv() {
@@ -1624,6 +1826,7 @@
   $('logBtn').addEventListener('click', openLog);
   $('listsBtn').addEventListener('click', openLists);
   $('seriesBtn').addEventListener('click', openSeries);
+  $('tbrBtn').addEventListener('click', openTbr);
   $('exportBtn').addEventListener('click', exportCsv);
   $('refreshBtn').addEventListener('click', function () { load('manual'); });
   $('retryBtn').addEventListener('click', function () { load(); });

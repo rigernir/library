@@ -168,6 +168,10 @@
     }
     var state = null;
     var log = [];
+    var tbr = ((window.CONFIG && window.CONFIG.MOCK_TBR) || []).map(function (x, i) {
+      return Object.assign({ id: 'seed' + i, addedAt: '2026-01-01T00:00:00.000Z', status: 'active', author: '', series: '', volume: '', note: '' }, x);
+    });
+    var tbrSeq = 0;
     var seriesStatus = {}; // normalized series name -> { name, status }
     var unread = null; // ids this mock editor has not marked as read (the real server keeps them in the sheet)
     var session = null; // 'editor' | 'viewer' | null
@@ -220,6 +224,42 @@
           else if (payload && Array.isArray(payload.ids)) payload.ids.forEach(function (id) { unread.delete(id); });
           else throw apiError('VALIDATION');
           return { unread: Array.from(unread) };
+        }
+        if (action === 'listTbr') return { items: tbr.slice() };
+        if (action === 'saveTbr') {
+          var tp = payload || {};
+          var clean = function (v, max, req) {
+            if (v === undefined || v === null) v = '';
+            if (typeof v !== 'string') throw apiError('VALIDATION');
+            v = v.replace(/\s+/g, ' ').trim();
+            if (v.length > max || (req && !v)) throw apiError('VALIDATION');
+            return v;
+          };
+          var tf = { title: clean(tp.title, 300, true), author: clean(tp.author, 300), series: clean(tp.series, 300), volume: clean(tp.volume, 50), note: clean(tp.note, 500) };
+          if (tf.volume && !tf.series) throw apiError('VALIDATION');
+          if (tp.id) {
+            var cur = tbr.filter(function (x) { return x.id === tp.id; })[0];
+            if (!cur) throw apiError('NOT_FOUND');
+            Object.assign(cur, tf);
+          } else {
+            var key = Logic.normalize(tf.title) + '|' + Logic.normalize(tf.author);
+            if (tbr.some(function (x) { return x.status === 'active' && Logic.normalize(x.title) + '|' + Logic.normalize(x.author) === key; })) throw apiError('DUPLICATE');
+            tbr.push(Object.assign({ id: 'tbr' + (++tbrSeq), addedAt: new Date().toISOString(), addedBy: user.name, status: 'active' }, tf));
+          }
+          return { items: tbr.slice() };
+        }
+        if (action === 'setTbrStatus') {
+          var ti = tbr.filter(function (x) { return x.id === (payload && payload.id); })[0];
+          if (!payload || ['active', 'bought'].indexOf(payload.status) === -1) throw apiError('VALIDATION');
+          if (!ti) throw apiError('NOT_FOUND');
+          ti.status = payload.status;
+          return { items: tbr.slice() };
+        }
+        if (action === 'deleteTbr') {
+          var di = tbr.findIndex(function (x) { return x.id === (payload && payload.id); });
+          if (di < 0) throw apiError('NOT_FOUND');
+          tbr.splice(di, 1);
+          return { items: tbr.slice() };
         }
         if (action === 'getSeriesStatus') return { status: Object.keys(seriesStatus).map(function (k) { return seriesStatus[k]; }) };
         if (action === 'setSeriesStatus') {
